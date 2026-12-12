@@ -14,6 +14,7 @@ import tempfile
 
 import numpy as np
 
+import reel
 from scout import scout
 from slicing import add_arguments, resolve_input
 from toolpaths import load
@@ -26,7 +27,7 @@ PALETTE = ["#e6ddce", "#dcaa5d", "#5686be", "#ed8f6b", "#6b9982", "#a881aa",
 def parse_args(argv):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("inputs", nargs="+", type=Path, help="STL, OBJ, 3MF, or text G-code")
-    p.add_argument("-o", "--out", type=Path, required=True, help="New or empty image folder")
+    p.add_argument("-o", "--out", type=Path, required=True, help="New or empty output folder")
     p.add_argument("--plate", type=int, default=1, help="One-based 3MF plate number")
     p.add_argument("--filament-diameter", type=float, default=1.75, help="For flow-derived widths")
     p.add_argument("--fallback-width", type=float, default=.42)
@@ -40,14 +41,19 @@ def parse_args(argv):
                    help="Macro camera in degrees from front toward right and above the bed (15–85)")
     p.add_argument("--focus-z", type=float, metavar="Z", help="Aim --detail at this absolute Z in mm")
     p.add_argument("--look", choices=["studio", "sunset", "paper"], default="studio")
-    p.add_argument("--views", default="hero,detail", help="Comma-separated hero,plan,detail,alternate,inspect")
-    p.add_argument("--pixels", type=int, default=1500, help="Image width in pixels")
-    p.add_argument("--samples", type=int, default=56, help="Cycles samples")
+    p.add_argument("--views", help="Comma-separated hero,plan,detail,alternate,inspect")
+    p.add_argument("--pixels", type=int, help="Width in pixels (1500 stills, 1280 reel)")
+    p.add_argument("--samples", type=int, help="Cycles samples (56 stills, 24 reel)")
     p.add_argument("--blender", default="blender", help="Blender executable")
     p.add_argument("--blend", action="store_true", help="Also save editable Blender scenes")
     p.add_argument("--render-from-z", type=float, help="Only mesh layers with top Z at or above this mm")
+    reel.add_options(p)
     add_arguments(p)
     args = p.parse_args(argv)
+    if args.pixels is None:
+        args.pixels = 1280 if args.reel else 1500
+    if args.samples is None:
+        args.samples = 24 if args.reel else 56
     if args.plate < 1 or args.pixels < 64 or args.samples < 1:
         p.error("Use a positive plate number and sample count, and at least 64 pixels.")
     if args.detail and (not all(map(math.isfinite, args.detail)) or args.detail[2] <= 0):
@@ -59,7 +65,8 @@ def parse_args(argv):
         p.error("Use a finite azimuth and an elevation of 15 to 85 degrees.")
     if args.render_from_z is not None and not math.isfinite(args.render_from_z):
         p.error("Use a finite Z.")
-    args.views = list(dict.fromkeys(args.views.split(",")))
+    reel.validate(args, p)
+    args.views = list(dict.fromkeys((args.views or "hero,detail").split(",")))
     if args.detail and "detail" not in args.views:
         p.error("Include detail in --views to use a manual --detail target.")
     if set(args.views) - {"hero", "plan", "detail", "alternate", "inspect"}:
@@ -151,8 +158,12 @@ def render(rows, cfg, args, num, tmp):
         pad = detail_padding(span, cfg["bounds"][2], frame["detail_angle"])
         rows = rows[np.all((high >= [x, y] - pad) & (low <= [x, y] + pad), axis=1)]
     if len(rows) > 600_000:
+        if args.reel:
+            raise ValueError("Reels support up to 600,000 model segments. Choose a smaller print.")
         raise ValueError("Large mesh. Try --views detail with --detail X Y WIDTH or --render-from-z.")
-    shots = {k: str(args.out / f"{num:02}-{k}.png") for k in args.views}
+    if args.reel:
+        cfg["reel"] = dict(frames=round(args.seconds * args.fps), tip=not args.no_tip, folder=str(tmp))
+    shots = {} if args.reel else {k: str(args.out / f"{num:02}-{k}.png") for k in args.views}
     cfg.update(shots=shots, samples=args.samples, pixels=args.pixels, look=args.look,
                blend=str(args.out / f"{num:02}.blend") if args.blend else None)
     np.save(tmp / "rows.npy", rows)
@@ -160,6 +171,8 @@ def render(rows, cfg, args, num, tmp):
     subprocess.run([args.blender, "--background", "--factory-startup", "--disable-autoexec",
                     "--python-exit-code", "1", "-P", str(HERE / "render.py"), "--",
                     str(tmp / "rows.npy"), str(tmp / "job.json")], check=True)
+    if args.reel:
+        reel.encode(args, tmp, cfg["reel"]["frames"])
     for output in shots.values():
         if not Path(output).is_file():
             raise ValueError(f"Blender did not produce {output}.")
@@ -171,6 +184,8 @@ def run(args):
         raise ValueError("Choose a new or empty output directory to protect earlier renders.")
     if not shutil.which(args.blender):
         raise ValueError("Set --blender to a local Blender executable.")
+    if args.reel:
+        args.ffmpeg = reel.encoder(args)
     with tempfile.TemporaryDirectory() as scratch:
         tmp = Path(scratch)
         lines = array("I")

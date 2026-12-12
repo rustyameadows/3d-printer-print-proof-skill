@@ -1,6 +1,6 @@
 ---
 name: print-proof
-description: Make realistic Blender renders of deposited FDM filament from a 3D model, sliced 3MF or G-code. Use for 3D print previews, macro shots of extruded linework and matched renders of different print settings.
+description: Make realistic Blender renders of deposited FDM filament from a 3D model, sliced 3MF or G-code. Use for 3D print previews, macro shots of extruded linework, matched renders of different print settings, and requested production videos, sizzle reels or time-lapses of a print being made.
 ---
 
 # Print Proof
@@ -13,7 +13,11 @@ Render the physical strands of the print and show the images directly in chat. D
 - For a configured 3MF, keep its orientation, profiles and colors unless the user requests a change. For STL, OBJ or model-only 3MF, use the intended printer, nozzle and process from the request or project context. Resolve a missing printer choice before slicing if it matters. Do not infer which printer to use from a previous job on another machine.
 - The script slices models in a temporary directory with local Bambu Studio. If the source format needs conversion, use a local CAD tool to export a millimeter mesh without changing the source. If the user prefers another slicer, use its exported paths. No printer connection is needed.
 
-## Render
+## Video on request
+
+When the user asks to see the print being made in motion, follow [Production reels](references/video.md). Use `--reel` to animate the deposited paths in Blender and return the MP4 directly in chat. Keep stills as the default for other requests.
+
+## Render stills
 
 Run from this skill directory with Python 3.10+, NumPy and Blender Cycles. Choose a new output folder. Examples use an illustrative machine and dimensions.
 

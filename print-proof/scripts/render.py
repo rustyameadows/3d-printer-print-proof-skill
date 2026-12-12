@@ -118,9 +118,9 @@ def item(name, data):
     return ob
 
 
-def model(rows, cfg):
+def model(rows, cfg, materials=None):
     mesh = bpy.data.meshes.new("Extrusion paths")
-    v, q, t, slots, flow, tangent = sweep(rows, compact=len(rows) > 135_000)
+    v, q, t, slots, flow, tangent = sweep(rows, compact=cfg.get("compact", len(rows) > 135_000))
     mesh.vertices.add(len(v))
     mesh.vertices.foreach_set("co", v.ravel())
     for name, coords in (("flow_mm", flow), ("tangent_mm", tangent)):
@@ -133,7 +133,8 @@ def model(rows, cfg):
                              q.size + np.arange(0, t.size, 3, dtype="i4")])
     mesh.polygons.foreach_set("loop_start", starts)
     for i, (color, finish) in enumerate(zip(cfg["colors"], cfg["finishes"])):
-        mesh.materials.append(material(f"Slot {i+1} / {finish} / {color}", color, finish))
+        mesh.materials.append(materials[i] if materials else
+                              material(f"Slot {i+1} / {finish} / {color}", color, finish))
     mesh.polygons.foreach_set("material_index", slots)
     mesh.polygons.foreach_set("use_smooth", np.ones(len(slots), dtype=bool))
     mesh.update(calc_edges=True)
@@ -226,7 +227,7 @@ def shot(name, cfg, lights):
     size = cfg["scale"]
     w, d, h = cfg["bounds"]
     macro = name in cfg["macros"]
-    aspect = 1.55 if macro else 1.32
+    aspect = cfg.get("aspect", 1.55 if macro else 1.32)
     if macro:
         frame = cfg["macros"][name]
         x, y, span = frame["detail"]
@@ -236,6 +237,7 @@ def shot(name, cfg, lights):
     else:
         target = (0, 0, cfg["mid"])
         az, tilt = (-12, 60 if h > .38 * max(w, d) else 31) if name == "hero" else (0, 0)
+        az, tilt = cfg.get("angle", (az, tilt))
         a, b = map(math.radians, (abs(az), tilt))
         width = w * math.cos(a) + d * math.sin(a)
         height = (d * math.cos(a) + w * math.sin(a)) * math.cos(b) + h * math.sin(b)
@@ -274,11 +276,97 @@ def shot(name, cfg, lights):
     return o
 
 
+def nozzle(width):
+    """Turn a small metal tip around Z. The bottom sits on the active bead."""
+    profile = [(.45, 0), (.72, 0), (.8, .05), (3.95, 4.6), (4, 4.8),
+               (4, 5.4), (3.94, 5.46), (3.94, 5.58), (4, 5.64), (4, 12)]
+    n = 64
+    verts = [(r*math.cos(t)*width, r*math.sin(t)*width, z*width)
+             for r, z in profile for t in np.arange(n) * (2*math.pi/n)]
+    faces = [(i+j, i+(j+1)%n, i+(j+1)%n+n, i+j+n)
+             for i in range(0, len(verts)-n, n) for j in range(n)]
+    mesh = bpy.data.meshes.new("Nozzle")
+    mesh.from_pydata(verts, [], faces)
+    for f in mesh.polygons:
+        f.use_smooth = True
+    metal = bpy.data.materials.new("Brushed bronze")
+    if bpy.app.version < (5, 0, 0):
+        metal.use_nodes = True
+    bsdf = metal.node_tree.nodes["Principled BSDF"]
+    bsdf.inputs["Base Color"].default_value = rgb("#CCA57B")
+    bsdf.inputs["Metallic"].default_value = .85
+    bsdf.inputs["Roughness"].default_value = .27
+    mesh.materials.append(metal)
+    return item("Illustrative tip", mesh)
+
+
+def movie(rows, cfg):
+    from reel import timeline
+    scene = bpy.context.scene
+    job = cfg["reel"]
+    lights = studio(cfg, cfg["bottom"])
+    scene.render.use_persistent_data = True
+    cfg["aspect"] = 16/9
+    cfg["compact"] = len(rows) > 135_000
+    materials = [material(f"Slot {i+1}", c, f)
+                 for i, (c, f) in enumerate(zip(cfg["colors"], cfg["finishes"]))]
+    tip = nozzle(float(np.median(rows[:, 6]))) if job["tip"] else None
+    breaks = np.r_[0, np.flatnonzero(np.diff(rows[:, 0])) + 1]
+    tall = cfg["bounds"][2] > .38 * max(cfg["bounds"][:2])
+    detail = cfg["macros"]["detail"]
+    fixed = 0
+    active = None
+    for frame, (name, t, i, xy, track) in enumerate(timeline(rows, job["frames"])):
+        # Cache completed layers. The live layer is swept again to include new contact.
+        if name not in ("hero", "detail"):
+            if active is not None:
+                bpy.data.meshes.remove(active.data, do_unlink=True)
+            layer = breaks[np.searchsorted(breaks, i, side="right") - 1]
+            if layer > fixed:
+                model(rows[fixed:layer], cfg, materials)
+                fixed = layer
+            current = rows[fixed:i+1].copy()
+            current[-1, 4:6] = xy
+            active = model(current, cfg, materials)
+        if tip:
+            tip.hide_render = track is None
+            tip.location = (*xy, rows[i, 0])
+        if track:
+            _, _, heading, width = track
+            az = heading - 12 + 20*t
+            span = (28 - 6*t) * width
+            offset = (.16*t - .025) * span * np.array([math.cos(math.radians(az)), math.sin(math.radians(az))])
+            cfg["macros"][name] = dict(detail=[*(xy - offset), span], focus=rows[i, 0],
+                                       detail_angle=[az, (23 if name == "first" else 39) + 5*t])
+        elif name == "detail":
+            x, y, span = detail["detail"]
+            az, el = detail["detail_angle"]
+            cfg["macros"][name] = dict(detail=[x, y, span*(1.08-.08*t)], focus=detail["focus"],
+                                       detail_angle=[az-6+6*t, el])
+        elif name == "build":
+            cfg["angle"] = (26-12*t, (63 if tall else 49)-8*t)
+        elif name == "finish":
+            # Pull back from the same feature as the neighboring paths appear.
+            x, y, span = cfg["macros"]["accent"]["detail"]
+            field = min(span*(2.2+1.5*t), max(cfg["bounds"][:2])*(.65+.24*t))
+            cfg["macros"][name] = dict(detail=[x, y, field], focus=rows[i, 0],
+                                       detail_angle=[12-8*t, 63+10*t])
+        else:
+            cfg["angle"] = (-21+18*t, (66 if tall else 47)-16*t)
+        cam = shot(name, cfg, lights)
+        scene.render.resolution_y = 2*round(cfg["pixels"]*9/32)
+        scene.render.filepath = str(Path(job["folder"]) / f"{frame:06}.png")
+        bpy.ops.render.render(write_still=True)
+        bpy.data.cameras.remove(cam.data, do_unlink=True)
+
+
 def main():
     source, config = sys.argv[sys.argv.index("--") + 1:]
     cfg = json.loads(Path(config).read_text(encoding="utf-8"))
     rows = np.load(source, allow_pickle=False)
     bpy.ops.wm.read_factory_settings(use_empty=True)
+    if cfg.get("reel"):
+        return movie(rows, cfg)
     ob = model(rows, cfg)
     lights = studio(cfg, cfg["bottom"])
     scene = bpy.context.scene

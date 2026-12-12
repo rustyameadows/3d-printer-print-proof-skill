@@ -8,6 +8,7 @@
 *.npy
 *.npz
 *.png
+*.mp4
 !examples/print.png
 !examples/bottles/bottles.png
 !examples/bottles/blue-flutes.png

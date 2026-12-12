@@ -1,6 +1,6 @@
 # Print Proof
 
-Print Proof is a Codex skill that renders FDM toolpaths in Blender. Give it a 3D model or an existing slice and get a full view and a close-up of the deposited filament in chat.
+Print Proof is a Codex skill that renders FDM toolpaths in Blender. Give it a 3D model or an existing slice and get a full view and a close-up of the deposited filament in chat. You can also ask for a [production reel](#make-a-production-reel) showing the print taking shape.
 
 ![Blender render of a matte jade flask, a tall coral spiral, a round butter yellow bottle and a fluted cobalt bottle](examples/bottles/bottles.png)
 
@@ -42,6 +42,16 @@ python3 print-proof/scripts/proof.py plate.gcode.3mf --views detail --detail 2 5
 - Match a photo with `--detail-angle AZIMUTH ELEVATION`. Azimuth turns from the front (−Y) toward the right (+X). Elevation ranges from 15° to 85° above the bed. For example, `--detail-angle 60 25` shows the sidewalls from the front right.
 - Choose `--look studio` for soft side light or `--look sunset` for a warm, low sun. `--finishes matte,silk,pla` and `--colors E6DDCE,DCAB62,006867` control appearance in slot order. `--filament` selects an installed slicing preset for the model's slots.
 - Set `--blender` or `--slicer` to the application executable if needed. Use `--profiles` for a custom BBL preset directory. Bare models use the selected printer's default process unless you choose `--layer-height` or `--process`. Use a model to change slicing parameters. An existing slice always uses its original paths.
+
+## Make a production reel
+
+> Use $print-proof to make a 15-second reel from this slice. Follow the nozzle on the first pass, speed through the base and finish on the whole piece.
+
+```sh
+python3 print-proof/scripts/proof.py plate.gcode.3mf --reel --seconds 15 --look paper -o renders/film
+```
+
+The optional [video workflow](print-proof/references/video.md) uses Blender and FFmpeg with libx264. Install FFmpeg or run `python3 -m pip install imageio-ffmpeg` in the Python environment. The renderer follows deposited distance in slice order and compresses the build into six shots. A small illustrative nozzle appears on the tracking shots. Use `--no-tip` for unobstructed filament or `--audio score.wav` to add a local soundtrack. The only output is `reel.mp4`. Stills remain the default.
 
 ## Scout a close-up
 

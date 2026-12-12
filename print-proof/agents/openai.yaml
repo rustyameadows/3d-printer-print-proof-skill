@@ -1,4 +1,4 @@
 interface:
   display_name: "Print Proof"
-  short_description: "Render realistic FDM prints from 3D models or G-code"
+  short_description: "Render realistic FDM prints as stills or production reels"
   default_prompt: "Use $print-proof to render this print in Blender and show me a full view and a close-up of the deposited filament in chat."
