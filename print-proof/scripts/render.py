@@ -118,9 +118,11 @@ def item(name, data):
     return ob
 
 
-def model(rows, cfg, materials=None):
+def model(rows, cfg, materials=None, *, export=None):
     mesh = bpy.data.meshes.new("Extrusion paths")
-    v, q, t, slots, flow, tangent = sweep(rows, compact=cfg.get("compact", len(rows) > 135_000))
+    owners = [] if export else None
+    data = sweep(rows, compact=cfg.get("compact", len(rows) > 135_000), owners=owners)
+    v, q, t, slots, flow, tangent = data
     mesh.vertices.add(len(v))
     mesh.vertices.foreach_set("co", v.ravel())
     for name, coords in (("flow_mm", flow), ("tangent_mm", tangent)):
@@ -138,6 +140,9 @@ def model(rows, cfg, materials=None):
     mesh.polygons.foreach_set("material_index", slots)
     mesh.polygons.foreach_set("use_smooth", np.ones(len(slots), dtype=bool))
     mesh.update(calc_edges=True)
+    if export:
+        from camera import export_mesh
+        export_mesh(*export, mesh, data, owners)
     return item("Deposited layers", mesh)
 
 
@@ -279,7 +284,7 @@ def shot(name, cfg, lights):
 def nozzle(width):
     """Turn a small metal tip around Z. The bottom sits on the active bead."""
     profile = [(.45, 0), (.72, 0), (.8, .05), (3.95, 4.6), (4, 4.8),
-               (4, 5.4), (3.94, 5.46), (3.94, 5.58), (4, 5.64), (4, 12)]
+               (4, 5.4), (3.94, 5.46), (3.94, 5.58), (4, 5.64), (4, 7), (5.3, 7.2), (5.3, 300)]
     n = 64
     verts = [(r*math.cos(t)*width, r*math.sin(t)*width, z*width)
              for r, z in profile for t in np.arange(n) * (2*math.pi/n)]
@@ -304,6 +309,9 @@ def movie(rows, cfg):
     from reel import timeline
     scene = bpy.context.scene
     job = cfg["reel"]
+    if job.get("optics"):
+        from camera import render_optics
+        return render_optics(rows, cfg, model, rgb)
     lights = studio(cfg, cfg["bottom"])
     scene.render.use_persistent_data = True
     cfg["aspect"] = 16/9
@@ -313,10 +321,13 @@ def movie(rows, cfg):
     tip = nozzle(float(np.median(rows[:, 6]))) if job["tip"] else None
     breaks = np.r_[0, np.flatnonzero(np.diff(rows[:, 0])) + 1]
     tall = cfg["bounds"][2] > .38 * max(cfg["bounds"][:2])
-    detail = cfg["macros"]["detail"]
+    detail = cfg["macros"].get("detail")
     fixed = 0
     active = None
-    for frame, (name, t, i, xy, track) in enumerate(timeline(rows, job["frames"])):
+    exposure = scene.view_settings.exposure
+    plan = job.get("plan")
+    takes = (("directed", 0, f["i"], f["xy"], None) for f in plan) if plan else timeline(rows, job["frames"])
+    for frame, (name, t, i, xy, track) in enumerate(takes):
         # Cache completed layers. The live layer is swept again to include new contact.
         if name not in ("hero", "detail"):
             if active is not None:
@@ -331,7 +342,14 @@ def movie(rows, cfg):
         if tip:
             tip.hide_render = track is None
             tip.location = (*xy, rows[i, 0])
-        if track:
+        if plan:
+            f = plan[frame]
+            if tip:
+                tip.hide_render = not f["tip"]
+                tip.location.z += f["lift"]
+            cfg["macros"][name] = dict(detail=[*f["target"][:2], f["span"]], focus=f["target"][2],
+                                       detail_angle=[f["az"], f["el"]])
+        elif track:
             _, _, heading, width = track
             az = heading - 12 + 20*t
             span = (28 - 6*t) * width
@@ -354,6 +372,28 @@ def movie(rows, cfg):
         else:
             cfg["angle"] = (-21+18*t, (66 if tall else 47)-16*t)
         cam = shot(name, cfg, lights)
+        if plan:
+            distance = f["span"] * f["lens"] / 36
+            target = Vector(f["target"])
+            cam.data.lens = f["lens"]
+            cam.location = target + (cam.location - target).normalized() * distance
+            cam.data.clip_end = max(cfg["scale"]*20, distance*2)
+            # A look-at rotation loses heading at the pole. Use the full basis
+            # even at 90 degrees to keep an overhead move continuous.
+            basis = (Matrix.Rotation(math.radians(f["az"]), 3, "Z")
+                     @ Matrix.Rotation(math.radians(90 - f["el"]), 3, "X")
+                     @ Matrix.Rotation(math.radians(f["roll"]), 3, "Z"))
+            cam.rotation_euler = basis.to_euler()
+            cam.data.dof.focus_distance = distance + f["focus"]
+            cam.data.dof.use_dof = f["dof"] > 0
+            if f["dof"]:
+                cam.data.dof.aperture_fstop = f["lens"]*.001 / (2*f["span"]*f["dof"])
+            key = lights[0][1]
+            rotation = Matrix.Rotation(f["light"] - math.atan2(key.y, key.x), 3, "Z")
+            for lamp, position in lights:
+                lamp.location = rotation @ position + target
+                aim(lamp, target)
+            scene.view_settings.exposure = exposure + math.log2(f["gain"])
         scene.render.resolution_y = 2*round(cfg["pixels"]*9/32)
         scene.render.filepath = str(Path(job["folder"]) / f"{frame:06}.png")
         bpy.ops.render.render(write_still=True)

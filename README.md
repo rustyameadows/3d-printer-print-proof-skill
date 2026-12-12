@@ -45,13 +45,19 @@ python3 print-proof/scripts/proof.py plate.gcode.3mf --views detail --detail 2 5
 
 ## Make a production reel
 
-> Use $print-proof to make a 15-second reel from this slice. Follow the nozzle on the first pass, speed through the base and finish on the whole piece.
+> Use $print-proof to make a short product film of this print taking shape. Pick camera angles that help me understand how it's made.
+
+The [filmmaking guide](print-proof/references/video.md) covers how to plan a sequence around the shape of a part, use lens position and lighting to show scale, and judge transitions in a silent draft. It includes ideas for tall profiles, shallow details, solid volumes and repeated forms.
+
+For a quick preview, try the automatic edit.
 
 ```sh
 python3 print-proof/scripts/proof.py plate.gcode.3mf --reel --seconds 15 --look paper -o renders/film
 ```
 
-The optional [video workflow](print-proof/references/video.md) uses Blender and FFmpeg with libx264. Install FFmpeg or run `python3 -m pip install imageio-ffmpeg` in the Python environment. The renderer follows deposited distance in slice order and compresses the build into six shots. A small illustrative nozzle appears on the tracking shots. Use `--no-tip` for unobstructed filament or `--audio score.wav` to add a local soundtrack. The only output is `reel.mp4`. Stills remain the default.
+To direct a different edit, use [a camera plan](print-proof/references/reel-controls.md) with `--reel --camera-plan frames.json`. Set framing, focal length, focus, lighting and the amount printed independently for each frame. The renderer follows the slice in deposition order. Use `--no-tip` to hide the illustrative nozzle or `--audio score.wav` to add a local soundtrack.
+
+Reels use Blender and FFmpeg with libx264. Install FFmpeg or run `python3 -m pip install imageio-ffmpeg` in the Python environment. Cycles is the default. An optional Linux renderer for directed films (`--optics`) uses Blender's filament meshes in a dark studio with shutter blur and depth of field. It requires g++ with C++20 and OpenMP, plus Embree 4 headers and runtime. Both renderers write a single `reel.mp4`. Stills remain the default.
 
 ## Scout a close-up
 

@@ -1,32 +1,55 @@
-# Production reels
+# Directing a print film
 
-Use this when the user asks for a video of a print being made. Start with their intended model or slice and the same plate, scale, orientation, colors and finishes as the still proof. Use one input per reel. Keep all intermediate frames and drafts in a work folder.
+Show how the object comes into being. Someone unfamiliar with the part should be able to follow the change with the sound off. Let the geometry suggest the edit. Honor the requested duration, mood and format. For an open brief, choose them after inspecting the print.
 
-## Plan around the part
+## Find the story in the slice
 
-Before rendering, name one moment worth slowing down for. On a plaque it might be the first dark line against a pale base. On a bottle it might be a contour closing around the neck. Scout a few stills when the feature or lighting is unclear.
+Look at the silhouette, section changes and actual order of extrusion. Identify what the viewer should notice, where it first becomes visible and what would give that moment context. Choose one visual idea to carry through the film. Budget screen time according to how long the change takes to recognize. A physically short operation can carry most of the meaning. If the brief is short, simplify the idea before accelerating the edit.
 
-The standard cut follows six beats in print order.
+Consider which aspect of the subject matters most.
 
-1. Start tight and low. Watch a bead emerge on an early pass.
-2. Widen and accelerate the repetitive build. Leave enough time to read how the base forms.
-3. Follow a later uninterrupted pass. The camera favors a different filament when available.
-4. Pull back from that area as adjacent lines and the remaining layers arrive.
-5. Catch light on the finished surface. Use the scouted close-up or aim it at the feature the user cares about.
-6. Ease into a clear full view and give it time to register.
+- **Height or profile.** On a tall vase printed in planar layers, a steady horizon and an edge light give a scale against which the growing wall reads. A rising camera can make the vase appear stationary. Let the top edge gain on the frame or leave a familiar lower feature in view. Follow a change of curvature when the silhouette warrants it.
+- **Fine relief or a surface pattern.** Consider establishing the location of a feature on the larger form. A low, raking light can describe height while a higher angle shows the path. A short focus pull can connect adjacent planes when both subjects are already legible. For a very shallow feature a change in reflection may tell more than a change in focus.
+- **Mass or density.** A stable three-quarter view can make accumulating volume tangible. Compare successive states against the same negative space or cast shadow. A cross section of the actual build may explain the relationship between internal structure and skin. Give it enough context to distinguish it from a finished surface.
+- **Repeated forms or mechanisms.** Let the audience learn a motion at readable speed. Use repetition to compress familiar work. A repeated pitch, interval or direction can motivate a match cut between scales. Show the exception that explains the design.
 
-For a custom edit, use the actual order of deposition. Use the scouted G-code line to find a turn or color boundary, then check its neighboring moves. Keep tracking shots on a continuous extrusion. Cut across travel, tool changes and time jumps. Time each stroke by deposited distance and keep the nozzle at the growing endpoint. Show the early material even when most of the runtime belongs to the details.
+Choose what applies. None of these subjects calls for a particular number or order of shots.
 
-## Render and review
+## Plan transitions before shots
 
-Run from the skill folder. Reels need FFmpeg with libx264. Use an installed binary, pass `--ffmpeg /path/to/ffmpeg`, or install `imageio-ffmpeg` in the Python environment. Stills have no FFmpeg dependency.
+For each handoff, sketch the outgoing and incoming frames together. Where is the eye, what stays recognizable, and what new information arrives? Keep at least one strong connection. A shared edge at the same screen position, a moving highlight, the tangent of a curve or a repeated action can do it. Following a feature through a scale change often communicates more than two attractive isolated views.
 
-```sh
-python3 scripts/proof.py job.gcode.3mf --reel --seconds 4 --fps 8 --pixels 480 --samples 6 --look paper -o work/draft
-python3 scripts/proof.py job.gcode.3mf --reel --seconds 12 --fps 24 --pixels 1920 --samples 32 --look paper -o work/final
-```
+- **Continuous move.** Pull back when the missing information is context. Push in when a visible feature earns closer inspection. Keep the subject readable at intermediate sizes. Rehearse the middle of the move where a tracked point can swing away. Let the view settle far enough for the new relationship to register.
+- **Cut on action.** Match screen direction and the speed the eye sees, which changes with magnification. Enter while the motion is still recognizable. Keep a tool on real extruding paths. Cut away or let it clear the frame during travel and large time skips. If the angle reverses, reorient the viewer with an identifiable landmark or a neutral view.
+- **Change of time.** Establish a visible change before compressing it. Ease into a faster interval and come out in time to see the consequence. Avoid changing time scale, camera axis, framing and construction state all at the same instant. When a surface changes dramatically, budget a view in which the cause and effect can both be read.
+- **Ellipsis.** A held composition can carry a large time jump. A short dissolve can suggest elapsed time if boundaries align, but double edges, ghost tools or phantom material undermine a print proof. Prefer a clean cut when the image itself provides the connection.
 
-- `--reel` alone makes a silent 12-second, 24 fps, 1280 × 720 H.264 MP4. The standard cut uses an illustrative metal nozzle on the two tracking shots. Try `--no-tip` when the tool hides the line. For sound, use `--audio score.wav` with original or cleared audio. The track starts at zero and is trimmed or padded to fit. Time musical accents and fades before muxing.
-- Use `--detail X Y WIDTH`, optionally with `--focus-z Z` and `--detail-angle AZIMUTH ELEVATION`, to direct the finished close-up. The two moving passes are selected automatically. For a bespoke shot list, adapt `timeline` in a working copy of `scripts/reel.py` and the matching camera moves in `movie` in `scripts/render.py`. Keep print geometry unchanged.
-- Review the draft across cuts. Check the leading tip, turn direction, visibility of color changes, focus, flicker and whether the final silhouette fits. Inspect the saved MP4 at playback speed, including the last frame and any sound. The encoder also checks the decoded frame count.
-- Return `reel.mp4` directly in chat. Keep commentary short. Describe it as a render of planned deposition with compressed timing. Disclose any assumed colors, illustrative hardware or simulated sound. Only add stills or other files when requested.
+A deliberate still moment can punctuate a moving sequence. Leave time to read the finished shape. Avoid a constant orbit, a new angle on every beat or motion added solely to keep the frame busy.
+
+## Choose the lens and the light
+
+Think in millimeters of visible print first. Decide how many extrusion widths or layers the viewer must resolve. Check the resulting pixels per strand at delivery resolution. A larger frame may be more informative than extreme magnification. Use foreground overlap and shadows to show which surface is nearer.
+
+| Purpose | Starting range on a 36 mm wide sensor | Watch for |
+| --- | --- | --- |
+| Depth and near-to-far relationships | 35–50 mm, closer position | Exaggerated near edges, a tool obscuring the subject |
+| Natural proportions and contextual detail | 55–85 mm | A flat read if the camera and key light are too high |
+| Isolating texture or comparing profiles | 90–135 mm, farther position | Compression hiding relief and losing context |
+
+Changing position changes perspective. Zooming from a locked position changes framing. At a constant field width a longer lens backs the camera away. Keep perspective consistent across connected angles unless the change is part of the idea. Check the whole camera path for collisions.
+
+- Near bed level, look across ridges for texture. Around 30–50° above the bed, side and top surfaces can both read. Steeper angles clarify interlocking paths. Near vertical, watch for confusing rotation and the tool covering the point of contact.
+- Focus on the plane carrying the action. Let softness separate distances without hiding the growing edge. Use one deliberate focus change when attention moves. Check both endpoints and the middle.
+- Use a broad source for material, skim light across texture and separate the silhouette with a rim or contrasting backdrop. Keep the key direction consistent through adjacent shots. On dark or glossy parts, direct reflected shapes as carefully as the camera. Preserve filament colors.
+- Favor smooth acceleration, stable horizons and a steady heading through corners. Interpolate field width in log space for large magnification changes. Unwrap angles through the shortest intended arc. Ease a camera that comes to rest, and preserve velocity across a move that continues.
+
+## Make a draft, then judge it
+
+Use the requested model or slice and the same plate, dimensions, orientation and colors as a still proof. Keep drafts and scratch data in a work folder. See [Reel controls](reel-controls.md) for commands, tools for directing individual frames, and sound.
+
+The automatic cut is a quick way to scout. For a directed film, decide whether it serves the subject. Depart from it whenever another treatment reads better. A render that decodes correctly can still fail as an edit.
+
+1. Watch a low-resolution draft at the intended speed without sound. Describe the action from the picture alone. If a change feels unexplained, find the last recognizable state. Try staying there longer, changing the point of view gradually or removing a competing idea.
+2. Inspect each transition a few frames either side and halfway through any long move. Check for a wandering eye line, a lost silhouette, a pop in scale or lighting, jumps across travel, an exposed end of the tool, flickering layers and a focus plane that misses the action. Recheck the revised passage in motion.
+3. If using sound, let it support continuity. A sound can lead the next shot or carry over a cut. Reserve synchronization for meaningful changes. Keep real recordings distinct from simulated machine sounds.
+4. Check the final MP4 at delivery size and speed, including its ending and audio. Preserve the source. Return the film inline in chat with a brief note on compressed timing, illustrative hardware, sound or assumed materials as relevant. Extra views and production files are optional when requested.

@@ -14,6 +14,7 @@ import tempfile
 
 import numpy as np
 
+import camera
 import reel
 from scout import scout
 from slicing import add_arguments, resolve_input
@@ -163,6 +164,11 @@ def render(rows, cfg, args, num, tmp):
         raise ValueError("Large mesh. Try --views detail with --detail X Y WIDTH or --render-from-z.")
     if args.reel:
         cfg["reel"] = dict(frames=round(args.seconds * args.fps), tip=not args.no_tip, folder=str(tmp))
+        if args.camera_plan:
+            job = cfg["reel"]
+            job["plan"] = camera.read_frames(args.camera_plan, rows, job["frames"], job["tip"])
+            if args.optics:
+                job["optics"] = camera.compile_worker(tmp, args.pixels, args.samples)
     shots = {} if args.reel else {k: str(args.out / f"{num:02}-{k}.png") for k in args.views}
     cfg.update(shots=shots, samples=args.samples, pixels=args.pixels, look=args.look,
                blend=str(args.out / f"{num:02}.blend") if args.blend else None)
@@ -172,7 +178,7 @@ def render(rows, cfg, args, num, tmp):
                     "--python-exit-code", "1", "-P", str(HERE / "render.py"), "--",
                     str(tmp / "rows.npy"), str(tmp / "job.json")], check=True)
     if args.reel:
-        reel.encode(args, tmp, cfg["reel"]["frames"])
+        reel.encode(args, tmp, cfg["reel"]["frames"], cfg["reel"].get("optics"))
     for output in shots.values():
         if not Path(output).is_file():
             raise ValueError(f"Blender did not produce {output}.")
@@ -197,6 +203,8 @@ def run(args):
         bounds = [*xy.tolist(), top - bottom]
         # Scout once. Reuse the exact subject, camera and focus across comparisons.
         wanted = [v for v in args.views if v in ("detail", "alternate", "inspect")]
+        if args.camera_plan:
+            wanted = []
         macros = {}
         if args.detail and "detail" in wanted:
             focus = manual_focus(jobs[0][0], args.detail)

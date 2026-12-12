@@ -11,6 +11,8 @@ import numpy as np
 def add_options(parser):
     film = parser.add_argument_group("production reel")
     film.add_argument("--reel", action="store_true", help="Render one 16:9 MP4 instead of stills")
+    film.add_argument("--camera-plan", type=Path, help="Directed per-frame camera and deposition JSON")
+    film.add_argument("--optics", action="store_true", help="Render a camera plan with the Embree 4 CPU studio")
     film.add_argument("--seconds", type=float, help="Reel length (default 12)")
     film.add_argument("--fps", type=int, help="Frame rate (default 24)")
     film.add_argument("--no-tip", action="store_true", help="Omit the illustrative nozzle")
@@ -20,11 +22,15 @@ def add_options(parser):
 
 def validate(args, parser):
     if not args.reel:
-        if args.no_tip or any(v is not None for v in (args.seconds, args.fps, args.audio, args.ffmpeg)):
+        if args.optics or args.camera_plan or args.no_tip or any(v is not None for v in (args.seconds, args.fps, args.audio, args.ffmpeg)):
             parser.error("Video options require --reel.")
         return
     if len(args.inputs) != 1 or args.blend or args.render_from_z is not None or args.views:
         parser.error("Use --reel with one complete print, without --views, --blend or --render-from-z.")
+    if args.optics and (not args.camera_plan or args.look != "studio"):
+        parser.error("Use --optics with --camera-plan and the studio look.")
+    if args.camera_plan and (args.detail or args.detail_angle):
+        parser.error("Choose either a directed camera plan or an automatic detail.")
     args.seconds = 12 if args.seconds is None else args.seconds
     args.fps = 24 if args.fps is None else args.fps
     if args.pixels % 2 or not 1 <= args.fps <= 120:
@@ -54,18 +60,41 @@ def encoder(args):
     return exe
 
 
-def encode(args, tmp, count):
+def encode(args, tmp, count, raw_width=None):
+    ext = "rgb" if raw_width else "png"
     for i in range(count):
-        if not (tmp / f"{i:06}.png").is_file():
+        if not (tmp / f"{i:06}.{ext}").is_file():
             raise ValueError(f"Blender did not produce frame {i}.")
     dest = tmp / "reel.mp4"
     ff = [args.ffmpeg, "-v", "error", "-nostdin", "-xerror"]
-    cmd = ff + ["-n", "-framerate", str(args.fps), "-start_number", "0", "-i", str(tmp / "%06d.png")]
+    cmd = ff + ["-n"]
+    if raw_width:
+        cmd += ["-f", "rawvideo", "-pixel_format", "rgb24", "-video_size",
+                f"{raw_width}x{raw_width*9//16}", "-framerate", str(args.fps), "-i", "pipe:0"]
+    else:
+        cmd += ["-framerate", str(args.fps), "-start_number", "0", "-i", str(tmp / "%06d.png")]
     if args.audio:
         cmd += ["-i", str(args.audio.resolve()), "-map", "0:v:0", "-map", "1:a:0",
                 "-af", "apad", "-shortest", "-c:a", "aac", "-b:a", "192k"]
-    subprocess.run(cmd + ["-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p",
-                          "-movflags", "+faststart", str(dest)], check=True)
+    if raw_width:
+        height = 2*round(args.pixels*9/32)
+        cmd += ["-vf", f"scale={args.pixels}:{height}:flags=lanczos:out_color_matrix=bt709,"
+                "setsar=1,eq=contrast=1.04:saturation=1.01", "-colorspace", "bt709",
+                "-color_primaries", "bt709", "-color_trc", "bt709"]
+    cmd += ["-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(dest)]
+    if raw_width:
+        with subprocess.Popen(cmd, stdin=subprocess.PIPE) as proc:
+            with proc.stdin as stream:
+                for i in range(count):
+                    with (tmp / f"{i:06}.rgb").open("rb") as src:
+                        if src.seek(0, 2) != raw_width*(raw_width*9//16)*3:
+                            raise ValueError(f"Incomplete frame {i}.")
+                        src.seek(0)
+                        shutil.copyfileobj(src, stream)
+        if proc.returncode:
+            raise ValueError("Video encoding failed.")
+    else:
+        subprocess.run(cmd, check=True)
     log = subprocess.check_output(ff + ["-progress", "pipe:1", "-i", str(dest),
                                         "-f", "null", "-"], text=True)
     if f"frame={count}" not in log.splitlines():

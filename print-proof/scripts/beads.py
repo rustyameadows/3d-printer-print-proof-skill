@@ -86,7 +86,7 @@ def section(diameter, thick, compact=False):
     return x, y * depth
 
 
-def sweep(rows, compact=False):
+def sweep(rows, compact=False, *, owners=None):
     """Return vertices, quads, triangles, face slots and two vertex attributes.
 
     The flow attribute stores longitudinal and transverse distances plus a
@@ -133,6 +133,7 @@ def sweep(rows, compact=False):
     phase = np.mod((path + 1) * .61803398875, 1.) * 103.
     vertices, flow, tangents = [], [], []
     quads, triangles, materials, tip_tools = [], [], [], []
+    q_sources, t_sources = [], []
     cursor = 0
 
     def add(points, tex, tangent):
@@ -180,6 +181,8 @@ def sweep(rows, compact=False):
     b[last] = ring(end[last], normal[last], width[last], z[last], h[last],
                    distance[last] + lengths[last], phase[last], contact[last])
     stitch(a, b, tool)
+    if owners is not None:
+        q_sources.append(np.repeat(np.arange(len(rows)), a.shape[1]))
     for mask, points, ids, sign in [(first, start, a, -1), (last, end, b, 1)]:
         rim = ids[mask]
         p, n, d = points[mask], normal[mask], width[mask]
@@ -191,6 +194,8 @@ def sweep(rows, compact=False):
                        at + sign * .5 * d * np.sin(angle), phase[mask],
                        contact[mask] * np.cos(angle), np.cos(angle))
             stitch(rim, tip, tool[mask]) if sign > 0 else stitch(tip, rim, tool[mask])
+            if owners is not None:
+                q_sources.append(np.repeat(mask, rim.shape[1]))
             rim = tip
         pole = add(np.column_stack((p + along, z[mask] - h[mask] / 2)),
                    np.column_stack((at + sign * .5*d, np.zeros(len(d)), phase[mask])),
@@ -201,5 +206,9 @@ def sweep(rows, compact=False):
                                     np.broadcast_to(pole[:, None], rim.shape)), axis=-1)
                          .reshape(-1, 3))
         tip_tools.append(np.repeat(tool[mask].astype(np.int32), rim.shape[1]))
+        if owners is not None:
+            t_sources.append(np.repeat(mask, rim.shape[1]))
+    if owners is not None:
+        owners.extend((np.concatenate(q_sources), np.concatenate(t_sources)))
     return tuple(np.concatenate(data) for data in
                  (vertices, quads, triangles, materials + tip_tools, flow, tangents))
