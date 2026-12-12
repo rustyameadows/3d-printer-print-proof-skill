@@ -6,7 +6,7 @@ Render an FDM print from a 3D model or an existing slice. The Codex skill puts a
 
 Print Proof runs Bambu Studio locally for STL, OBJ and unsliced 3MF models. On a configured project it keeps the plate placement, profiles and filament assignments by default. Text G-code and 3MF plates that contain toolpaths go straight to Blender.
 
-Every deposited line is a 3D mesh. The slicer's line width and layer height control the flattened cross section. Rounded shoulders, continuous turns and a directional material make the sheen follow each strand. The macro camera focuses on the local surface of the print.
+Every deposited line is a 3D mesh. The slicer's line width and layer height control the flattened cross section. Where parallel passes overlap on a layer, their upper edges flatten together. Free edges stay rounded. The sheen follows each turn of the nozzle. The macro camera focuses on the local surface of the print.
 
 ## Use in Codex
 
@@ -37,6 +37,7 @@ python3 print-proof/scripts/proof.py plate.gcode.3mf --views detail --detail 2 5
 ```
 
 - Adjust composition with `--views hero,detail` (default), `--views plan`, or a single view. `--detail X Y WIDTH` uses millimeters relative to the print center, with positive Y up. Pass multiple inputs together to match camera framing.
+- Match a photo with `--detail-angle AZIMUTH ELEVATION`. Azimuth turns from the front (−Y) toward the right (+X). Elevation ranges from 15° to 85° above the bed. For example, `--detail-angle 60 25` shows the sidewalls from the front right.
 - Choose `--look studio` for soft side light or `--look sunset` for a warm, low sun. `--finishes matte,silk,pla` and `--colors E6DDCE,DCAB62,006867` control appearance in slot order. `--filament` selects an installed slicing preset for the model's slots.
 - Set `--blender` or `--slicer` to the application executable if needed. Use `--profiles` for a custom BBL preset directory. Bare models use the selected printer's default process unless you choose `--layer-height` or `--process`. Use a model to change slicing parameters. An existing slice always uses its original paths.
 
@@ -52,6 +53,6 @@ python3 print-proof/scripts/proof.py sample.gcode --detail 3.4 -1.7 17 \
 
 Tested on Linux with Bambu Studio 2.9 and Blender 5.0.1. The reader expects planar, millimeter FDM and linear E. It skips tagged purge, travel and support moves. It estimates missing widths from filament feed and infers unmarked layer heights from Z changes. Untagged machine routines can appear. Binary G-code is unsupported. Export STEP as a millimeter mesh first.
 
-Slicing happens in temporary storage. The tool never sends commands to a printer. Input G-code is limited to 256 MiB per plate. For renders above 600,000 segments, use a focused `--views detail` or an upper section with `--render-from-z`. Printed spread, gloss, color and surface texture vary with the actual filament and machine.
+Slicing happens in temporary storage. The tool never sends commands to a printer. Input G-code is limited to 256 MiB per plate. For renders above 600,000 segments, use a focused `--views detail` or an upper section with `--render-from-z`. The renderer estimates contact from nearby paths and keeps their planned widths. Flow, gloss, color and surface texture vary with the actual filament and machine. It cannot predict defects such as stringing or underextrusion.
 
 Run tests with `python3 -m unittest discover -s tests -v`.

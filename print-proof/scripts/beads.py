@@ -1,6 +1,57 @@
 """Sweep compressed filament along the slicer's centerlines in millimeters."""
 
+from collections import defaultdict
+from math import ceil, floor
+
 import numpy as np
+
+
+def wall_contact(rows, direction, lengths):
+    """Estimate squeeze on the left and right of each printed segment.
+
+    Probe the midpoint against nearby, nearly parallel passes. A folded
+    return can press against the same strand. Separate layers cannot.
+    """
+    result = np.zeros((len(rows), 2))
+    typical = 2 * float(np.median(rows[:, 6]))
+    breaks = np.flatnonzero(np.diff(rows[:, 0])) + 1
+    for layer in np.split(np.arange(len(rows)), breaks):
+        # Bound the sample count even on a layer with very long strokes.
+        pitch = max(typical, lengths[layer].sum() / 300_000)
+        index = defaultdict(list)
+        for i in layer:
+            x, y, u, v = rows[i, 2:6]
+            n = min(1024, max(1, ceil(lengths[i] / pitch)))
+            for j in range(n):
+                t = (j + .5) / n
+                key = floor((x + t*(u-x)) / pitch), floor((y + t*(v-y)) / pitch)
+                cell = index[key]
+                # Bound work even for dense arc tessellations.
+                if len(cell) < 32 and (not cell or cell[-1] != i):
+                    cell.append(i)
+        for i in layer:
+            _, _, x, y, u, v, w, h = rows[i]
+            a, b = (x+u)*.5, (y+v)*.5
+            dx, dy = direction[i]
+            k, l = floor(a/pitch), floor(b/pitch)
+            for r in range(k-1, k+2):
+                for s in range(l-1, l+2):
+                    for j in index.get((r, s), ()):
+                        if i == j:
+                            continue
+                        ex, ey = direction[j]
+                        alignment = dx*ex + dy*ey
+                        if abs(alignment) < .92:
+                            continue
+                        px, py = a - rows[j, 2], b - rows[j, 3]
+                        if not 0 <= px*ex + py*ey <= lengths[j]:
+                            continue
+                        dist = px*ey - py*ex
+                        gap = abs(dist) - .5 * (w + rows[j, 6])
+                        if gap < 0 and abs(dist) > .30 * min(w, rows[j, 6]):
+                            side = int(dist * alignment < 0)
+                            result[i, side] = max(result[i, side], min(1., -gap / (.15*h)))
+    return result
 
 
 def section(diameter, thick, compact=False):
@@ -12,25 +63,25 @@ def section(diameter, thick, compact=False):
     """
     half = diameter[:, None] * .5
     depth = thick[:, None] * .5
-    radius = np.minimum(half * .94, depth)
+    radius = np.minimum(half * .92, depth * .97)
     land = half - radius
     # The nozzle leaves a slight crown and a broad, nearly flat weld below.
     if compact:
-        dx = np.array([1, .79, .32, 0])
-        dy = np.array([0, .61, .92, .973])
+        dx = np.array([1, .85, .36, 0])
+        dy = np.array([0, .69, .95, .986])
     else:
-        dx = np.array([1, .958, .821, .585, .306, 0])
-        dy = np.array([0, .313, .596, .800, .921, .975])
+        dx = np.array([1, .972, .872, .649, .322, 0])
+        dy = np.array([0, .35, .66, .866, .952, .986])
     shoulder = land + radius * dx
     upper = np.broadcast_to(dy, shoulder.shape)
     if not compact:
         shoulder = np.hstack((shoulder, .54 * land))
         upper = np.hstack((upper, np.full_like(land, .997)))
-    lower = land + radius * [.855, .515, .145]
+    lower = land + radius * [.92, .695, .286]
     x = np.hstack((shoulder, land*0, -shoulder[:, ::-1],
                    -lower, land*0, lower[:, ::-1]))
     y = np.hstack((upper, np.ones_like(land), upper[:, ::-1],
-                   np.broadcast_to([-.56, -.893, -.99, -1, -.99, -.893, -.56],
+                   np.broadcast_to([-.62, -.91, -.995, -1, -.995, -.91, -.62],
                                    (len(land), 7))))
     return x, y * depth
 
@@ -66,6 +117,9 @@ def sweep(rows, compact=False):
     miter = normal[prev] + normal[nxt]
     left[nxt] = miter / (miter * normal[prev]).sum(1)[:, None]
     w[nxt] = (width[prev] + width[nxt]) / 2
+    contact = wall_contact(rows, direction, lengths)
+    start_pressure = contact.copy()
+    start_pressure[nxt] = (contact[prev] + contact[nxt]) * .5
 
     # Physical coordinates for the shader. A separate deterministic phase
     # decorrelates the surface grain of neighboring lines, even on solid fills.
@@ -90,18 +144,26 @@ def sweep(rows, compact=False):
         cursor += len(ids)
         return ids.reshape(points.shape[:-1])
 
-    def ring(xy, n, diameter, top, thick, at, key, factor=1.0):
+    def ring(xy, n, diameter, top, thick, at, key, squeeze, factor=1.0):
         tx, tz = section(diameter, thick, compact)
-        # Minute ridges where the nozzle's flat meets the rounded shoulder.
-        # Vary the shoulder profile by strand while keeping the outer
-        # diameter, layer contact plane and nominal height unchanged.
+        # Press the upper shoulder against a neighboring bead. Raise the
+        # contact surface inside the width envelope, leaving air gaps open.
+        pressure = np.where(tx > 0, squeeze[:, :1], squeeze[:, 1:])
+        depth = .5 * thick[:, None]
+        tz += np.where(tz > 0, .58 * pressure * (depth - tz), 0.)
+        # A little variation in the transition from the nozzle flat to the
+        # skirt. Preserve the center, width, nominal Z and bottom plane.
         fraction = tx / (.5 * diameter[:, None])
-        pressure = .5 + .5 * np.sin(key[:, None] * 11. + at[:, None] * 2.85)
-        relief = .045 + .06 * pressure
-        tz -= (tz > 0.) * thick[:, None] * relief * (fraction**2) * (1. - fraction**2)
+        drift = np.sin(key[:, None] * 11. + at[:, None] * 2.85 + fraction)
+        relief = .078 + .067 * drift
+        tz -= (tz > 0.) * thick[:, None] * relief * fraction**2 * (1. - fraction**2)
+        # Let the curved edges of each layer relax slightly differently.
+        # Both the outside of the bead and its center stay fixed.
+        tx += .12 * drift * np.minimum(depth, diameter[:, None] * .25) * np.sin(np.pi*fraction)
         tx *= factor
         xy = xy[:, None, :] + tx[:, :, None] * n[:, None, :]
-        zz = (top - thick * .5)[:, None] + factor * tz
+        # The last dab has a pressed top and a rounded footprint.
+        zz = (top - thick * .5)[:, None] + (1 - (1-factor)**2) * tz
         strand = np.stack(np.broadcast_arrays(at[:, None], tx, key[:, None]), axis=2)
         tangent = np.column_stack((n[:, 1], -n[:, 0], np.zeros(len(n))))
         tangent /= np.linalg.norm(tangent, axis=1)[:, None]
@@ -112,11 +174,11 @@ def sweep(rows, compact=False):
                      .reshape(-1, 4))
         materials.append(np.repeat(slots.astype(np.int32), a.shape[1]))
 
-    a = ring(start, left, w, z, h, distance, phase)
+    a = ring(start, left, w, z, h, distance, phase, start_pressure)
     b = np.empty_like(a)
     b[prev] = a[nxt]
     b[last] = ring(end[last], normal[last], width[last], z[last], h[last],
-                   distance[last] + lengths[last], phase[last])
+                   distance[last] + lengths[last], phase[last], contact[last])
     stitch(a, b, tool)
     for mask, points, ids, sign in [(first, start, a, -1), (last, end, b, 1)]:
         rim = ids[mask]
@@ -126,7 +188,8 @@ def sweep(rows, compact=False):
         # Round the tips within a half-width of each open end.
         for angle in ([.66, 1.17] if compact else [.48, .86, 1.18, 1.39]):
             tip = ring(p + np.sin(angle) * along, n, d, z[mask], h[mask],
-                       at + sign * .5 * d * np.sin(angle), phase[mask], np.cos(angle))
+                       at + sign * .5 * d * np.sin(angle), phase[mask],
+                       contact[mask] * np.cos(angle), np.cos(angle))
             stitch(rim, tip, tool[mask]) if sign > 0 else stitch(tip, rim, tool[mask])
             rim = tip
         pole = add(np.column_stack((p + along, z[mask] - h[mask] / 2)),

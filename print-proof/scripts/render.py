@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Vector
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -22,7 +22,7 @@ def rgb(value):
 # Roughness, metallic, coat, directional reflection, grain in mm.
 # Visual starting points for opaque filament, independent of printer settings.
 FINISH = {
-    "pla":   (.335, .00, .085, .29, .0048),
+    "pla":   (.34, .00, .042, .38, .005),
     "matte": (.535, .00, .018, .14, .0080),
     "silk":  (.265, .34, .19,  .55, .0033),
     "paper": (.850, .00, .00,  .00, .039),
@@ -72,7 +72,7 @@ def material(name, color, finish):
         coords.attribute_name = "flow_mm"
         scale = node("VectorMath", -935, -170, "Lengthwise texture")
         scale.operation = "MULTIPLY"
-        scale.inputs[1].default_value = (1.45, 56., 1.)
+        scale.inputs[1].default_value = (.72, 27., 1.)
         link(coords.outputs["Vector"], scale.inputs[0])
         grain_node = node("TexNoise", -680, -190, "Nozzle striations")
         grain_node.inputs["Scale"].default_value = 1.
@@ -80,31 +80,33 @@ def material(name, color, finish):
         grain_node.inputs["Roughness"].default_value = .49
         link(scale.outputs[0], grain_node.inputs["Vector"])
         lines = node("Bump", 40, -105, "Flow marks")
-        lines.inputs["Distance"].default_value = .0027 if finish == "matte" else .0039
+        lines.inputs["Distance"].default_value = .003 if finish == "matte" else .009
         lines.inputs["Strength"].default_value = .46
         link(grain_node.outputs["Fac"], lines.inputs["Height"])
         link(surface, lines.inputs["Normal"])
         # Broader, very shallow changes in sheen along the extrusion simulate
         # the slight drag of the nozzle. They do not move the centerline.
         drag = node("TexNoise", -680, -620, "Pressed surface")
-        drag.inputs["Scale"].default_value = 4.0
+        drag.inputs["Scale"].default_value = 2.0
         drag.inputs["Detail"].default_value = 2.
         link(coords.outputs["Vector"], drag.inputs["Vector"])
         broad = node("Bump", 30, -660, "Flow variation")
-        broad.inputs["Distance"].default_value = .009
+        broad.inputs["Distance"].default_value = .034
         broad.inputs["Strength"].default_value = .58
         link(drag.outputs["Fac"], broad.inputs["Height"])
         link(lines.outputs["Normal"], broad.inputs["Normal"])
         surface = broad.outputs["Normal"]
-        polish = grain_node.outputs["Fac"]
+        polish = drag.outputs["Fac"]
         if finish == "pla":
             bsdf.subsurface_method = "BURLEY"
-            bsdf.inputs["Subsurface Weight"].default_value = .035
-            bsdf.inputs["Subsurface Scale"].default_value = .085
+            bsdf.inputs["Subsurface Weight"].default_value = .05
+            bsdf.inputs["Subsurface Radius"].default_value = (1., .93, .82)
+            bsdf.inputs["Subsurface Scale"].default_value = .115
     link(surface, bsdf.inputs["Normal"])
     variation = node("MapRange", 35, 300, "Polish")
-    variation.inputs["To Min"].default_value = rough - .12
-    variation.inputs["To Max"].default_value = rough + .12
+    spread = .22 if finish == "pla" else .12
+    variation.inputs["To Min"].default_value = rough - spread
+    variation.inputs["To Max"].default_value = rough + spread
     link(polish, variation.inputs["Value"])
     link(variation.outputs[0], bsdf.inputs["Roughness"])
     return m
@@ -162,6 +164,8 @@ def studio(cfg, bottom):
     bg.inputs[0].default_value = (.66, .76, 1., 1.)
     bg.inputs[1].default_value = .18 if sun else .24
 
+    lights = []
+
     def light(name, at, power, shape, tint):
         l = bpy.data.lights.new(name, "AREA")
         l.shape = "RECTANGLE"
@@ -169,18 +173,16 @@ def studio(cfg, bottom):
         l.energy = power * size**2
         l.color = tint
         ob = item(name, l)
-        ob.location = Vector(at) * size + Vector((0, 0, cfg["mid"]))
-        aim(ob, (0, 0, cfg["mid"]))
+        lights.append((ob, Vector(at) * size))
 
     if sun:
         light("Low sun", (-1.03, .44, .57), 44, (.15, .12), (1., .77, .52))
         light("Sky", (.42, -.21, 1.15), 11, (1.1, 1.3), (.72, .82, 1.))
         light("Rim", (.8, .86, .44), 8, (.7, .07), (1., .75, .5))
     else:
-        light("West softbox", (-.92, .49, .53), 32, (.71, .27), (1., .90, .78))
-        light("North strip", (.45, .86, .35), 9, (.84, .08), (.79, .885, 1.))
-        light("Bounce", (.58, -.53, 1.1), 6., (.9, 1.), (.85, .90, 1.))
-        light("Low strip", (-.73, -.61, .3), 1.9, (.74, .11), (1., .81, .65))
+        light("Window", (.99, .54, .55), 33, (.85, .54), (1., .865, .70))
+        light("Sky strip", (-.26, .89, .62), 5, (.85, .14), (.61, .80, 1.))
+        light("Bounce", (-.67, -.53, 1.1), 5., (1.1, 1.), (.81, .89, 1.))
 
     scene.render.engine = "CYCLES"
     scene.cycles.samples = cfg["samples"]
@@ -195,10 +197,25 @@ def studio(cfg, bottom):
     scene.render.use_stamp = False
     scene.view_settings.view_transform = "AgX"
     scene.view_settings.look = "AgX - Medium High Contrast"
-    scene.view_settings.exposure = -.32
+    scene.view_settings.exposure = -.32 if sun else -.54
+    # Some Linux builds ship Cycles without a denoiser. Use a small optical
+    # low-pass filter in the Blender compositor on those builds.
+    cycles = sys.modules.get("_cycles")
+    if bpy.app.version >= (5, 0, 0) and not getattr(cycles, "with_openimagedenoise", True):
+        tree = bpy.data.node_groups.new("Lens filter", "CompositorNodeTree")
+        scene.compositing_node_group = tree
+        tree.interface.new_socket(name="Image", in_out="OUTPUT", socket_type="NodeSocketColor")
+        source = tree.nodes.new("CompositorNodeRLayers")
+        blur = tree.nodes.new("CompositorNodeBlur")
+        blur.inputs["Size"].default_value = (2., 2.)
+        output = tree.nodes.new("NodeGroupOutput")
+        source.location.x, output.location.x = -300, 300
+        tree.links.new(source.outputs["Image"], blur.inputs["Image"])
+        tree.links.new(blur.outputs["Image"], output.inputs["Image"])
+    return lights
 
 
-def shot(name, cfg):
+def shot(name, cfg, lights):
     # Use the same physical framing for each job in a comparison.
     size = cfg["scale"]
     w, d, h = cfg["bounds"]
@@ -206,7 +223,8 @@ def shot(name, cfg):
     if name == "detail":
         x, y, span = cfg["detail"]
         target = (x, y, cfg["focus"])
-        az, tilt = -7, 42
+        az, elevation = cfg["detail_angle"]
+        tilt = 90 - elevation
     else:
         target = (0, 0, cfg["mid"])
         az, tilt = (-10, 31) if name == "hero" else (0, 0)
@@ -215,6 +233,12 @@ def shot(name, cfg):
         height = (d * math.cos(a) + w * math.sin(a)) * math.cos(b) + h * math.sin(b)
         span = 1.10 * max(width, height * aspect)
     a, b = map(math.radians, (az, tilt))
+    # Keep the grazing angle and exposure consistent as the macro camera
+    # travels around a print or moves out toward its edge.
+    rotation = Matrix.Rotation(a if name == "detail" else 0., 3, "Z")
+    for lamp, position in lights:
+        lamp.location = rotation @ position + Vector(target)
+        aim(lamp, target)
     cam = bpy.data.cameras.new(name)
     distance = size * 4
     if name == "detail":
@@ -223,7 +247,9 @@ def shot(name, cfg):
         distance = span * cam.lens / cam.sensor_width
         cam.dof.use_dof = True
         cam.dof.focus_distance = distance
-        cam.dof.aperture_fstop = max(.1, 3.5 / span)  # scene coordinates are mm
+        # World units here are mm. Keep a sharp plane through the feature
+        # and let the foreground fall away gently as the camera gets lower.
+        cam.dof.aperture_fstop = max(.035, 1.36 / span)
         cam.dof.aperture_blades = 9
     else:
         cam.type = "ORTHO"
@@ -246,11 +272,11 @@ def main():
     rows = np.load(source, allow_pickle=False)
     bpy.ops.wm.read_factory_settings(use_empty=True)
     ob = model(rows, cfg)
-    studio(cfg, cfg["bottom"])
+    lights = studio(cfg, cfg["bottom"])
     scene = bpy.context.scene
     bpy.context.view_layer.objects.active = ob
     for name, output in cfg["shots"].items():
-        shot(name, cfg)
+        shot(name, cfg, lights)
         scene.render.filepath = output
         bpy.ops.render.render(write_still=True)
     if cfg["blend"]:

@@ -1,4 +1,4 @@
-"""Geometry and offline report regressions. No Blender installation required."""
+"""Filament geometry and camera regressions. No Blender installation required."""
 
 from collections import Counter
 import json
@@ -11,11 +11,32 @@ from unittest.mock import patch
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "print-proof" / "scripts"))
-from beads import sweep
+from beads import section, sweep
 import proof
 
 
 class Geometry(unittest.TestCase):
+    def test_neighbor_press_is_local_and_preserves_envelope(self):
+        for compact in (True, False):
+            # A positive X run with the return pass to its left.
+            rows = np.array([[.16, 0, 0, 0, 25, 0, .42, .16],
+                             [.16, 0, 25, .39, 0, .39, .42, .16]])
+            plain = sweep(rows[:1], compact)[0]
+            count = section(rows[:1, 6], rows[:1, 7], compact)[0].shape[1]
+            plain = plain[:count]
+            pressed = sweep(rows, compact)[0][:count]
+            np.testing.assert_allclose(pressed[:, :2], plain[:, :2])
+            np.testing.assert_allclose(pressed.min(0), plain.min(0))
+            np.testing.assert_allclose(pressed.max(0), plain.max(0))
+            change = pressed[:, 2] - plain[:, 2]
+            self.assertGreater(change.max(), .01)
+            self.assertTrue((change[plain[:, 1] <= 0] == 0).all())
+            for neighbor in ([.16, 0, 25, .43, 0, .43, .42, .16],
+                             [.32, 0, 25, .39, 0, .39, .42, .16],
+                             [.16, 0, 12, -5, 12, 5, .42, .16]):
+                rows[1] = neighbor
+                np.testing.assert_allclose(sweep(rows, compact)[0][:count], plain)
+
     def test_bead_envelope_and_caps(self):
         for compact in (True, False):
             rows = np.array([[.36, 2, 0, 5, 8, 5, .4, .16]])
@@ -56,13 +77,19 @@ class Geometry(unittest.TestCase):
         self.assertTrue(np.all(np.isfinite(flow)))
 
     def test_wider_land_at_same_layer_height(self):
-        from beads import section
         x, y = section(np.array([.4, .65]), np.array([.16, .16]))
         np.testing.assert_allclose(y[0], y[1])
         np.testing.assert_allclose(x[1, :6] - x[0, :6], .125)
 
 
 class Output(unittest.TestCase):
+    def test_oblique_detail_covers_far_edge_at_any_azimuth(self):
+        front = proof.detail_padding(20, 5, (0, 20))
+        side = proof.detail_padding(20, 5, (90, 20))
+        np.testing.assert_allclose(front, side[::-1])
+        self.assertGreater(front[1], 35)
+        self.assertGreater(front[1], proof.detail_padding(20, 5, (0, 65))[1])
+
     def test_pre_sliced_renders_only_images_with_shared_camera(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -74,7 +101,7 @@ class Output(unittest.TestCase):
                 paths.append(str(path))
             out = root / "result"
             args = proof.parse_args([*paths, "-o", str(out), "--blender", sys.executable,
-                                     "--colors", "fff144,fff144"])
+                                     "--colors", "fff144,fff144", "--detail-angle", "-53", "23"])
             configs = []
 
             def mock_blender(cmd, **kwargs):
@@ -91,6 +118,7 @@ class Output(unittest.TestCase):
             self.assertEqual(len(configs), 2)
             self.assertEqual(configs[0]["detail"], configs[1]["detail"])
             self.assertEqual(configs[0]["bounds"], configs[1]["bounds"])
+            self.assertTrue(all(cfg["detail_angle"] == [-53, 23] for cfg in configs))
             self.assertEqual(sorted(p.name for p in out.iterdir()), [
                 "01-detail.png", "01-hero.png", "02-detail.png", "02-hero.png"])
             with self.assertRaisesRegex(ValueError, "empty output"):

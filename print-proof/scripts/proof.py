@@ -33,6 +33,9 @@ def parse_args(argv):
     p.add_argument("--finishes", default="pla", help="pla, matte or silk. One value or one per slot")
     p.add_argument("--detail", nargs=3, type=float, metavar=("X", "Y", "WIDTH"),
                    help="Macro center relative to the print center (+Y up) and field width in mm")
+    p.add_argument("--detail-angle", nargs=2, type=float, default=[-7., 46.],
+                   metavar=("AZIMUTH", "ELEVATION"),
+                   help="Macro camera in degrees from front toward right and above the bed (15–85)")
     p.add_argument("--look", choices=["studio", "sunset"], default="studio")
     p.add_argument("--views", default="hero,detail", help="Comma-separated hero,plan,detail")
     p.add_argument("--pixels", type=int, default=1500, help="Image width in pixels")
@@ -46,6 +49,8 @@ def parse_args(argv):
         p.error("Use a positive plate number and sample count, and at least 64 pixels.")
     if args.detail and (not all(map(math.isfinite, args.detail)) or args.detail[2] <= 0):
         p.error("Use finite coordinates and a positive detail width.")
+    if not all(map(math.isfinite, args.detail_angle)) or not 15 <= args.detail_angle[1] <= 85:
+        p.error("Use a finite azimuth and an elevation of 15 to 85 degrees.")
     if args.render_from_z is not None and not math.isfinite(args.render_from_z):
         p.error("Use a finite Z.")
     args.views = list(dict.fromkeys(args.views.split(",")))
@@ -141,13 +146,27 @@ def macro(rows, size, detail):
     return detail, float(local[:, 0].max())
 
 
+def detail_padding(span, height, angles):
+    """Conservative XY extent including the far corners at low angles."""
+    az, elevation = map(math.radians, angles)
+    c, s = math.cos(elevation), math.sin(elevation)
+    # At the focal plane, the half-height is span / (2 * 1.55).
+    # Allow vertical parallax and divergence of rays down to the bed.
+    slope = 36 / (2 * 1.55 * 123)
+    depth = (span / (2 * 1.55) + height * (c + slope * s)) / (s - slope * c)
+    width = span / 2 + (depth * c + height * s) * 18 / 123
+    along = np.abs([math.sin(az), math.cos(az)])
+    return along * depth + along[::-1] * width + .25 * span
+
+
 def render(rows, cfg, args, num, tmp):
+    cfg["detail_angle"] = args.detail_angle
     if args.views == ["detail"]:
         # Pad beyond the visible frustum so off-camera strands can cast shadows.
         x, y, span = cfg["detail"]
         low = np.minimum(rows[:, 2:4], rows[:, 4:6]) - rows[:, 6:7] / 2
         high = np.maximum(rows[:, 2:4], rows[:, 4:6]) + rows[:, 6:7] / 2
-        pad = np.array([span * .85, span * .85 + cfg["bounds"][2]])
+        pad = detail_padding(span, cfg["bounds"][2], args.detail_angle)
         rows = rows[np.all((high >= [x, y] - pad) & (low <= [x, y] + pad), axis=1)]
     if len(rows) > 600_000:
         raise ValueError("Large mesh. Try --views detail with --detail X Y WIDTH or --render-from-z.")
