@@ -1,8 +1,10 @@
 # Print Proof
 
-Render an FDM print from a 3D model or an existing slice. The Codex skill puts a full view and a macro photograph of the simulated print directly in chat.
+Print Proof is a Codex skill that renders FDM toolpaths in Blender. Give it a 3D model or an existing slice and get a full view and a close-up of the deposited filament in chat.
 
-![Macro render of warm ivory, teal, coral and gold filament laid in overlapping layers](examples/print.png)
+![Blender render of a matte jade flask, a tall coral spiral, a round butter yellow bottle and a fluted cobalt bottle](examples/bottles/bottles.png)
+
+[See the bottle close-ups](#bottle-close-ups) · [Install the skill](#use-in-codex) · [Try the sample](#try-the-sample)
 
 Print Proof runs Bambu Studio locally for STL, OBJ and unsliced 3MF models. On a configured project it keeps the plate placement, profiles and filament assignments by default. Text G-code and 3MF plates that contain toolpaths go straight to Blender.
 
@@ -41,7 +43,23 @@ python3 print-proof/scripts/proof.py plate.gcode.3mf --views detail --detail 2 5
 - Choose `--look studio` for soft side light or `--look sunset` for a warm, low sun. `--finishes matte,silk,pla` and `--colors E6DDCE,DCAB62,006867` control appearance in slot order. `--filament` selects an installed slicing preset for the model's slots.
 - Set `--blender` or `--slicer` to the application executable if needed. Use `--profiles` for a custom BBL preset directory. Bare models use the selected printer's default process unless you choose `--layer-height` or `--process`. Use a model to change slicing parameters. An existing slice always uses its original paths.
 
-To reproduce the illustration, generate the synthetic example locally. The example paths are for visualization only. Never send them to a printer.
+## Bottle close-ups
+
+Bambu Studio sliced each bottle separately with the **P2S** profile, a **0.4 mm nozzle**, **0.16 mm layers** and Arachne walls. The renders use those paths with custom Blender lighting and camera angles. The colors and PLA finishes are simulated.
+
+| Cobalt silk PLA | Coral PLA |
+| --- | --- |
+| [![Horizontal layers curve around the flutes and straighten at the shoulder](examples/bottles/blue-flutes.png)](examples/bottles/blue-flutes.png) | [![Short breaks in the layer lines follow the spiral grooves](examples/bottles/coral-spiral.png)](examples/bottles/coral-spiral.png) |
+| **Butter yellow PLA** | **Jade matte PLA** |
+| [![Individual layers form the screw thread around the bottle neck](examples/bottles/butter-thread.png)](examples/bottles/butter-thread.png) | [![Fine diagonal passes on the flat shoulder meet the stacked walls of the neck](examples/bottles/jade-flask.png)](examples/bottles/jade-flask.png) |
+
+The jade flask comes from Open CASCADE's `bottle.brep` sample. The other three bottles were modeled for this example.
+
+## Try the sample
+
+![Macro render of warm ivory, teal, coral and gold filament laid in overlapping layers](examples/print.png)
+
+Reproduce the sunset tile with the included script. Its synthetic paths are for visualization only. Never send them to a printer.
 
 ```sh
 python3 examples/demo.py sample.gcode --fine

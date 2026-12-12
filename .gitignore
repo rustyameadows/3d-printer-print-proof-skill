@@ -9,6 +9,11 @@
 *.npz
 *.png
 !examples/print.png
+!examples/bottles/bottles.png
+!examples/bottles/blue-flutes.png
+!examples/bottles/butter-thread.png
+!examples/bottles/coral-spiral.png
+!examples/bottles/jade-flask.png
 renders/
 .venv/
 __pycache__/
