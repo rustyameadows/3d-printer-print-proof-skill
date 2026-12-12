@@ -2,6 +2,7 @@
 """Render FDM prints from 3D models or existing toolpaths with Blender Cycles."""
 
 import argparse
+from array import array
 import json
 import math
 from pathlib import Path
@@ -13,6 +14,7 @@ import tempfile
 
 import numpy as np
 
+from scout import scout
 from slicing import add_arguments, resolve_input
 from toolpaths import load
 
@@ -33,11 +35,12 @@ def parse_args(argv):
     p.add_argument("--finishes", default="pla", help="pla, matte or silk. One value or one per slot")
     p.add_argument("--detail", nargs=3, type=float, metavar=("X", "Y", "WIDTH"),
                    help="Macro center relative to the print center (+Y up) and field width in mm")
-    p.add_argument("--detail-angle", nargs=2, type=float, default=[-7., 46.],
+    p.add_argument("--detail-angle", nargs=2, type=float, default=None,
                    metavar=("AZIMUTH", "ELEVATION"),
                    help="Macro camera in degrees from front toward right and above the bed (15–85)")
-    p.add_argument("--look", choices=["studio", "sunset"], default="studio")
-    p.add_argument("--views", default="hero,detail", help="Comma-separated hero,plan,detail")
+    p.add_argument("--focus-z", type=float, metavar="Z", help="Aim --detail at this absolute Z in mm")
+    p.add_argument("--look", choices=["studio", "sunset", "paper"], default="studio")
+    p.add_argument("--views", default="hero,detail", help="Comma-separated hero,plan,detail,alternate,inspect")
     p.add_argument("--pixels", type=int, default=1500, help="Image width in pixels")
     p.add_argument("--samples", type=int, default=56, help="Cycles samples")
     p.add_argument("--blender", default="blender", help="Blender executable")
@@ -49,13 +52,18 @@ def parse_args(argv):
         p.error("Use a positive plate number and sample count, and at least 64 pixels.")
     if args.detail and (not all(map(math.isfinite, args.detail)) or args.detail[2] <= 0):
         p.error("Use finite coordinates and a positive detail width.")
-    if not all(map(math.isfinite, args.detail_angle)) or not 15 <= args.detail_angle[1] <= 85:
+    if args.focus_z is not None and (not args.detail or not math.isfinite(args.focus_z)):
+        p.error("Use --focus-z with --detail and a finite bed height.")
+    if args.detail_angle and (not all(map(math.isfinite, args.detail_angle))
+                              or not 15 <= args.detail_angle[1] <= 85):
         p.error("Use a finite azimuth and an elevation of 15 to 85 degrees.")
     if args.render_from_z is not None and not math.isfinite(args.render_from_z):
         p.error("Use a finite Z.")
     args.views = list(dict.fromkeys(args.views.split(",")))
-    if set(args.views) - {"hero", "plan", "detail"}:
-        p.error("Choose hero, plan or detail.")
+    if args.detail and "detail" not in args.views:
+        p.error("Include detail in --views to use a manual --detail target.")
+    if set(args.views) - {"hero", "plan", "detail", "alternate", "inspect"}:
+        p.error("Choose hero, plan, detail, alternate or inspect.")
     args.finishes = [s.strip().lower() for s in args.finishes.split(",")]
     if set(args.finishes) - {"pla", "matte", "silk"}:
         p.error("Finishes can be pla, matte or silk.")
@@ -67,9 +75,10 @@ def parse_args(argv):
     return args
 
 
-def prepare(path, args, scratch):
+def prepare(path, args, scratch, *, line_numbers=None):
     source, plate = resolve_input(path, args, scratch)
-    s, info = load(source, plate, args.fallback_width, args.fallback_height, args.filament_diameter)
+    s, info = load(source, plate, args.fallback_width, args.fallback_height, args.filament_diameter,
+                   line_numbers=line_numbers)
     print(f"{path.name} · {len(s):,} segments", json.dumps(info["settings"]), flush=True)
     if path == source and any((args.printer, args.nozzle, args.layer_height,
                                args.process, args.filament, args.walls)):
@@ -96,44 +105,17 @@ def prepare(path, args, scratch):
     for warning in info["warnings"]:
         print(warning, file=sys.stderr)
     if args.render_from_z is not None:
-        s = s[s[:, 0] >= args.render_from_z]
+        keep = s[:, 0] >= args.render_from_z
+        s = s[keep]
+        if line_numbers is not None:
+            line_numbers[:] = array("I", np.asarray(line_numbers, dtype="I")[keep].tobytes())
         if not len(s):
             raise ValueError("No model layers at this height.")
     return s, dict(label=path.stem, colors=colors, finishes=finishes, size=(hi-lo).tolist())
 
 
-def macro(rows, size, detail):
-    """Pick a populated close-up near the top, favoring adjacent colors and relief."""
-    span = min(30., max(size) * .48)
-    if detail is None and np.ptp(rows[:, 1]) == 0:
-        # On plain parts the junction of top skin and perimeter reveals more
-        # about the deposited layers than a crop of the flat center.
-        top_rows = rows[rows[:, 0] == rows[:, 0].max()]
-        ends = top_rows[:, 2:6].reshape(-1, 2)
-        corner = ends.min(0)
-        near = ends[np.argmin(np.linalg.norm(ends - corner, axis=1))]
-        target = near + np.clip(ends.mean(0) - near, -.30*span, .30*span)
-        detail = [float(target[0]), float(target[1]), float(span)]
-    if detail is None:
-        top = rows[:, 0].max()
-        surface = rows[rows[:, 0] >= top - min(span / 5, 3.)]
-        mid = .5 * (surface[:, 2:4] + surface[:, 4:6])
-        # Score neighborhoods of actual extrusion midpoints. Include repeated
-        # width changes without letting finely tessellated arcs dominate.
-        grid = np.floor(mid * 4 / span + .5).astype(int)
-        cells, groups = np.unique(grid, return_inverse=True, axis=0)
-        groups = groups.ravel()
-        length = np.linalg.norm(surface[:, 2:4] - surface[:, 4:6], axis=1)
-        count = np.bincount(groups, length)
-        score = np.zeros(len(cells))
-        for slot in np.unique(surface[:, 1]):
-            amount = np.bincount(groups, length * (surface[:, 1] == slot))
-            score += np.minimum(1., amount / (span * .28))
-        score += .3 * np.minimum(1., count / span)
-        score -= .25 * np.linalg.norm(cells * (span / 4) / size, axis=1)
-        ix = groups == score.argmax()
-        x, y = np.average(mid[ix], axis=0, weights=length[ix])
-        detail = [float(x), float(y), float(span)]
+def manual_focus(rows, detail):
+    """Locate the highest surface near a manual XY target."""
     x, y, span = detail
     # Put the lens on the feature under the reticle, even if another region is taller.
     start = rows[:, 2:4]
@@ -143,7 +125,7 @@ def macro(rows, size, detail):
     if dist.min() > .55 * span:
         raise ValueError("The selected detail lies outside the model.")
     local = rows[dist < max(span * .12, dist.min() + .05)]
-    return detail, float(local[:, 0].max())
+    return float(local[:, 0].max())
 
 
 def detail_padding(span, height, angles):
@@ -160,13 +142,13 @@ def detail_padding(span, height, angles):
 
 
 def render(rows, cfg, args, num, tmp):
-    cfg["detail_angle"] = args.detail_angle
-    if args.views == ["detail"]:
+    if len(args.views) == 1 and args.views[0] in cfg["macros"]:
+        frame = cfg["macros"][args.views[0]]
         # Pad beyond the visible frustum so off-camera strands can cast shadows.
-        x, y, span = cfg["detail"]
+        x, y, span = frame["detail"]
         low = np.minimum(rows[:, 2:4], rows[:, 4:6]) - rows[:, 6:7] / 2
         high = np.maximum(rows[:, 2:4], rows[:, 4:6]) + rows[:, 6:7] / 2
-        pad = detail_padding(span, cfg["bounds"][2], args.detail_angle)
+        pad = detail_padding(span, cfg["bounds"][2], frame["detail_angle"])
         rows = rows[np.all((high >= [x, y] - pad) & (low <= [x, y] + pad), axis=1)]
     if len(rows) > 600_000:
         raise ValueError("Large mesh. Try --views detail with --detail X Y WIDTH or --render-from-z.")
@@ -191,19 +173,41 @@ def run(args):
         raise ValueError("Set --blender to a local Blender executable.")
     with tempfile.TemporaryDirectory() as scratch:
         tmp = Path(scratch)
-        jobs = [prepare(path, args, tmp / str(i)) for i, path in enumerate(args.inputs)]
+        lines = array("I")
+        jobs = [prepare(path, args, tmp / str(i), line_numbers=lines if i == 0 else None)
+                for i, path in enumerate(args.inputs)]
         xy = np.max([cfg["size"] for _, cfg in jobs], axis=0)
         bottom = min(float((s[:, 0] - s[:, 7]).min()) for s, _ in jobs)
         top = max(float(s[:, 0].max()) for s, _ in jobs)
         bounds = [*xy.tolist(), top - bottom]
-        detail, focus = None, top
-        if "detail" in args.views:
-            detail, focus = macro(jobs[0][0], xy, args.detail)
-            print("Macro X/Y/width (mm)", [round(v, 2) for v in detail], flush=True)
+        # Scout once. Reuse the exact subject, camera and focus across comparisons.
+        wanted = [v for v in args.views if v in ("detail", "alternate", "inspect")]
+        macros = {}
+        if args.detail and "detail" in wanted:
+            focus = manual_focus(jobs[0][0], args.detail)
+            if args.focus_z is not None:
+                focus = args.focus_z
+                if not bottom <= focus <= top:
+                    raise ValueError("Choose a focus height within the rendered layers.")
+            macros["detail"] = dict(detail=args.detail, focus=focus,
+                                    detail_angle=args.detail_angle or [-7., 46.])
+        if set(wanted) - macros.keys():
+            choices = scout(jobs[0][0], bounds, None if args.detail else args.detail_angle)
+            macros.update({k: choices[k] for k in wanted if k not in macros})
+        for name, frame in macros.items():
+            x, y, width = frame["detail"]
+            az, el = frame["detail_angle"]
+            reason = ""
+            if "cue" in frame:
+                reason = (f" · {frame['cue']} · first input G-code line {lines[frame['segment']]} · "
+                          f"slot {frame['slot']}, layer top {frame['top']:.3f} mm, "
+                          f"width {frame['width']:.3f} mm")
+            print(f"{name}{reason} · --detail {x:.4f} {y:.4f} {width:.4f} "
+                  f"--focus-z {frame['focus']:.4f} --detail-angle {az:g} {el:g}", flush=True)
         args.out.mkdir(parents=True, exist_ok=True)
         for num, (rows, cfg) in enumerate(jobs, 1):
             cfg.update(bounds=bounds, bottom=bottom, mid=(top+bottom)/2,
-                       focus=focus, scale=max(bounds), detail=detail)
+                       scale=max(bounds), macros=macros)
             render(rows, cfg, args, num, tmp)
 
 

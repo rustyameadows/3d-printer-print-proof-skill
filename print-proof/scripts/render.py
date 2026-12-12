@@ -150,13 +150,15 @@ def studio(cfg, bottom):
     scene.unit_settings.length_unit = "MILLIMETERS"
     scene.unit_settings.scale_length = .001
     sun = cfg["look"] == "sunset"
+    paper = cfg["look"] == "paper"
     size = cfg["scale"]
     floor = bpy.data.meshes.new("Seamless backdrop")
     floor.from_pydata([(x*size, y*size, bottom - .01)
                        for x, y in [(-12, -12), (12, -12), (12, 12), (-12, 12)]],
                       [], [(0, 1, 2, 3)])
     item("Paper", floor)
-    floor.materials.append(material("Backdrop", "#b3765b" if sun else "#506783", "paper"))
+    backdrop = "#D9CCBE" if paper else "#b3765b" if sun else "#506783"
+    floor.materials.append(material("Backdrop", backdrop, "paper"))
     scene.world = bpy.data.worlds.new("Surround")
     if bpy.app.version < (5, 0, 0):
         scene.world.use_nodes = True
@@ -175,7 +177,11 @@ def studio(cfg, bottom):
         ob = item(name, l)
         lights.append((ob, Vector(at) * size))
 
-    if sun:
+    if paper:
+        light("Side window", (.97, -.29, .66), 29, (.47, .40), (1., .89, .74))
+        light("Rim strip", (-.74, .48, .52), 13, (.90, .26), (.73, .86, 1.))
+        light("Bounce", (-.29, -1.03, .35), 6, (1., 1.), (.85, .88, 1.))
+    elif sun:
         light("Low sun", (-1.03, .44, .57), 44, (.15, .12), (1., .77, .52))
         light("Sky", (.42, -.21, 1.15), 11, (1.1, 1.3), (.72, .82, 1.))
         light("Rim", (.8, .86, .44), 8, (.7, .07), (1., .75, .5))
@@ -197,7 +203,7 @@ def studio(cfg, bottom):
     scene.render.use_stamp = False
     scene.view_settings.view_transform = "AgX"
     scene.view_settings.look = "AgX - Medium High Contrast"
-    scene.view_settings.exposure = -.32 if sun else -.54
+    scene.view_settings.exposure = -.65 if paper else -.32 if sun else -.54
     # Some Linux builds ship Cycles without a denoiser. Use a small optical
     # low-pass filter in the Blender compositor on those builds.
     cycles = sys.modules.get("_cycles")
@@ -219,15 +225,17 @@ def shot(name, cfg, lights):
     # Use the same physical framing for each job in a comparison.
     size = cfg["scale"]
     w, d, h = cfg["bounds"]
-    aspect = 1.55 if name == "detail" else 1.32
-    if name == "detail":
-        x, y, span = cfg["detail"]
-        target = (x, y, cfg["focus"])
-        az, elevation = cfg["detail_angle"]
+    macro = name in cfg["macros"]
+    aspect = 1.55 if macro else 1.32
+    if macro:
+        frame = cfg["macros"][name]
+        x, y, span = frame["detail"]
+        target = (x, y, frame["focus"])
+        az, elevation = frame["detail_angle"]
         tilt = 90 - elevation
     else:
         target = (0, 0, cfg["mid"])
-        az, tilt = (-10, 31) if name == "hero" else (0, 0)
+        az, tilt = (-12, 60 if h > .38 * max(w, d) else 31) if name == "hero" else (0, 0)
         a, b = map(math.radians, (abs(az), tilt))
         width = w * math.cos(a) + d * math.sin(a)
         height = (d * math.cos(a) + w * math.sin(a)) * math.cos(b) + h * math.sin(b)
@@ -235,14 +243,14 @@ def shot(name, cfg, lights):
     a, b = map(math.radians, (az, tilt))
     # Keep the grazing angle and exposure consistent as the macro camera
     # travels around a print or moves out toward its edge.
-    rotation = Matrix.Rotation(a if name == "detail" else 0., 3, "Z")
+    rotation = Matrix.Rotation(a if macro else 0., 3, "Z")
     for lamp, position in lights:
         lamp.location = rotation @ position + Vector(target)
         aim(lamp, target)
     cam = bpy.data.cameras.new(name)
     distance = size * 4
-    if name == "detail":
-        # Focus on the deposited top of the feature with a macro lens.
+    if macro:
+        # Focus on the selected point, including sidewalls below the rim.
         cam.lens = 123
         distance = span * cam.lens / cam.sensor_width
         cam.dof.use_dof = True

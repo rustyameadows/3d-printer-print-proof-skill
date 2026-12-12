@@ -8,7 +8,7 @@ Print Proof is a Codex skill that renders FDM toolpaths in Blender. Give it a 3D
 
 Print Proof runs Bambu Studio locally for STL, OBJ and unsliced 3MF models. On a configured project it keeps the plate placement, profiles and filament assignments by default. Text G-code and 3MF plates that contain toolpaths go straight to Blender.
 
-Every deposited line is a 3D mesh. The slicer's line width and layer height control the flattened cross section. Where parallel passes overlap on a layer, their upper edges flatten together. Free edges stay rounded. The sheen follows each turn of the nozzle. The macro camera focuses on the local surface of the print.
+Every deposited line is a 3D mesh. The slicer's line width and layer height control the flattened cross section. Where parallel passes overlap on a layer, their upper edges flatten together. Free edges stay rounded. The sheen follows each turn of the nozzle. The macro camera scouts the sliced paths from several sides and elevations, then aims at a visible strand.
 
 ## Use in Codex
 
@@ -42,6 +42,17 @@ python3 print-proof/scripts/proof.py plate.gcode.3mf --views detail --detail 2 5
 - Match a photo with `--detail-angle AZIMUTH ELEVATION`. Azimuth turns from the front (−Y) toward the right (+X). Elevation ranges from 15° to 85° above the bed. For example, `--detail-angle 60 25` shows the sidewalls from the front right.
 - Choose `--look studio` for soft side light or `--look sunset` for a warm, low sun. `--finishes matte,silk,pla` and `--colors E6DDCE,DCAB62,006867` control appearance in slot order. `--filament` selects an installed slicing preset for the model's slots.
 - Set `--blender` or `--slicer` to the application executable if needed. Use `--profiles` for a custom BBL preset directory. Bare models use the selected printer's default process unless you choose `--layer-height` or `--process`. Use a model to change slicing parameters. An existing slice always uses its original paths.
+
+## Scout a close-up
+
+```sh
+python3 print-proof/scripts/proof.py plate.gcode.3mf --views detail,alternate,inspect \
+  --look paper --pixels 640 --samples 12 -o renders/drafts
+```
+
+The default **detail** looks for flowing contours, changes in relief and adjacent filaments. **Alternate** seeks a different patch and elevation. **Inspect** gets closer to a tight turn or a relatively narrow extrusion when available. The camera estimates visibility from the paths, so check the draft for obstructions. These cues help select photographs and cannot establish a print defect.
+
+The console shows each target's slot, layer top, line width and one-based G-code line in the first input's slice. Rerun the chosen view at full quality or use `--views detail` with the printed camera arguments to adjust it. Optional `--focus-z` is an absolute bed height in mm for sidewalls and other details below the top. The paper lighting preset uses a warm backdrop, side light and a cool rim.
 
 ## Bottle close-ups
 

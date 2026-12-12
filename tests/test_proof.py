@@ -116,9 +116,9 @@ class Output(unittest.TestCase):
             with patch.object(proof.subprocess, "run", mock_blender):
                 proof.run(args)
             self.assertEqual(len(configs), 2)
-            self.assertEqual(configs[0]["detail"], configs[1]["detail"])
+            self.assertEqual(configs[0]["macros"], configs[1]["macros"])
             self.assertEqual(configs[0]["bounds"], configs[1]["bounds"])
-            self.assertTrue(all(cfg["detail_angle"] == [-53, 23] for cfg in configs))
+            self.assertTrue(all(cfg["macros"]["detail"]["detail_angle"] == [-53, 23] for cfg in configs))
             self.assertEqual(sorted(p.name for p in out.iterdir()), [
                 "01-detail.png", "01-hero.png", "02-detail.png", "02-hero.png"])
             with self.assertRaisesRegex(ValueError, "empty output"):
@@ -127,17 +127,19 @@ class Output(unittest.TestCase):
     def test_frame_near_perimeter_for_plain_part(self):
         xy = np.array([[-6, -6], [6, -6], [6, 6], [-6, 6], [-6, -6]])
         rows = np.array([[.2, 0, *a, *b, .42, .2] for a, b in zip(xy[:-1], xy[1:])])
-        (x, y, span), focus = proof.macro(rows, np.array([12, 12]), None)
-        self.assertLess(x - span / 2, -6)
-        self.assertLess(y - span / 2, -6)
-        self.assertEqual(focus, .2)
+        frame = proof.scout(rows, [12.42, 12.42, .2])["detail"]
+        x, y, span = frame["detail"]
+        # The scout may approach any side. Require a point on an actual wall.
+        self.assertAlmostEqual(max(abs(x), abs(y)), 6)
+        self.assertGreater(min(abs(x), abs(y)) + span / 2, 6)
+        self.assertEqual(frame["top"], .2)
 
     def test_focus_follows_local_surface(self):
         s = np.array([[.2, 0, 0, 0, 6, 0, .4, .2], [4, 0, 0, 8, 6, 8, .4, .2]])
-        detail, z = proof.macro(s, np.array([6, 8]), [3, 0, 4])
+        z = proof.manual_focus(s, [3, 0, 4])
         self.assertEqual(z, .2)
         with self.assertRaisesRegex(ValueError, "outside"):
-            proof.macro(s, np.array([6, 8]), [30, 0, 4])
+            proof.manual_focus(s, [30, 0, 4])
 
 
 if __name__ == "__main__":

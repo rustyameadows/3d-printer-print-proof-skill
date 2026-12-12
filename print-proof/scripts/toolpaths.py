@@ -98,11 +98,13 @@ def _metadata(text):
     return {"slicer": slicer, "colors": colors, "warnings": [], "settings": settings}
 
 
-def load(path, plate=1, default_width=0.42, default_height=0.2, filament_diameter=1.75):
+def load(path, plate=1, default_width=0.42, default_height=0.2, filament_diameter=1.75,
+         *, line_numbers=None):
     """Return a float64 array [top Z, tool, x0, y0, x1, y1, width, height] and metadata.
 
     Coordinates are in original bed space, tools are zero-based. Ignore tagged
     machine routines while still tracking their moves and extrusion resets.
+    Optionally append one-based source line numbers for each emitted segment.
     """
     if not all(math.isfinite(n) and n > 0 for n in (default_width, default_height, filament_diameter)):
         raise ValueError("Fallback dimensions and filament diameter must be positive.")
@@ -125,7 +127,7 @@ def load(path, plate=1, default_width=0.42, default_height=0.2, filament_diamete
     estimated = fallback = guessed_height = False
     area = math.pi * (filament_diameter / 2)**2
 
-    for raw in io.StringIO(text):
+    for line, raw in enumerate(io.StringIO(text), 1):
         code, _, comment = raw.partition(";")
         code = code.strip().upper()
         if not code:
@@ -215,6 +217,8 @@ def load(path, plate=1, default_width=0.42, default_height=0.2, filament_diamete
             for u, v in points:
                 if a != u or b != v:
                     rows.extend((plane, tool, a, b, u, v, w, h))
+                    if line_numbers is not None:
+                        line_numbers.append(line)
                 a, b = u, v
 
     if not rows:
