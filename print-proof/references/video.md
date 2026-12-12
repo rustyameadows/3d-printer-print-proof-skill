@@ -15,6 +15,14 @@ Consider which aspect of the subject matters most.
 
 Choose what applies. None of these subjects calls for a particular number or order of shots.
 
+## Give the film a shape
+
+Describe the change in one sentence without camera terms. For a hollow part, a viewer might wonder how a light shell can hold its shape. For a set of moving parts, the question might be how they fit. Choose a moment that answers that question and let the other views build toward it. A single revealing detail can be the strongest image in the film.
+
+Make a small plan. For each proposed shot, write what a viewer knows going in, what they learn by watching, and what draws them into the next image. Try removing a shot. If the story still reads and the rhythm improves, leave it out. A return to a familiar composition works best when the comparison itself reveals something new.
+
+Notice what signals an ending. A settled composition, a complete shape, a change in light, slowing motion and a musical resolution all suggest closure. Use these cues deliberately. If a draft seems to end twice, check whether the later sequence adds a discovery worth reopening the story for. A film can open on a finished object, move through unexpected scales or end in close-up if the progression makes sense.
+
 ## Plan transitions before shots
 
 For each handoff, sketch the outgoing and incoming frames together. Where is the eye, what stays recognizable, and what new information arrives? Keep at least one strong connection. A shared edge at the same screen position, a moving highlight, the tangent of a curve or a repeated action can do it. Following a feature through a scale change often communicates more than two attractive isolated views.
@@ -26,9 +34,13 @@ For each handoff, sketch the outgoing and incoming frames together. Where is the
 
 A deliberate still moment can punctuate a moving sequence. Leave time to read the finished shape. Avoid a constant orbit, a new angle on every beat or motion added solely to keep the frame busy.
 
+For a difficult transition, try two rough versions at the same playback speed. Vary one thing, such as the exit point or the amount of shared motion. Look away and back at the cut. Can you immediately locate the action? If the viewer spends the shot searching, a longer version may just prolong the confusion. Strengthen the visual connection or simplify the shot.
+
 ## Choose the lens and the light
 
 Think in millimeters of visible print first. Decide how many extrusion widths or layers the viewer must resolve. Check the resulting pixels per strand at delivery resolution. A larger frame may be more informative than extreme magnification. Use foreground overlap and shadows to show which surface is nearer.
+
+As a rough check, projected width in pixels ≈ feature width × image width / field width at the feature. A 0.4 mm strand across a 100 mm field at 1920 pixels spans about 8 pixels before foreshortening. Apply the same calculation to distance traveled per frame. When fine features pass too fast to recognize, change the relative camera motion or the time mapping. Judge it again at the size someone will actually watch.
 
 | Purpose | Starting range on a 36 mm wide sensor | Watch for |
 | --- | --- | --- |
