@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Compare one to three sliced FDM jobs at a shared physical scale."""
+"""Render FDM prints from 3D models or existing toolpaths with Blender Cycles."""
 
 import argparse
-from base64 import b64encode
 import json
 import math
 from pathlib import Path
@@ -14,74 +13,63 @@ import tempfile
 
 import numpy as np
 
+from slicing import add_arguments, resolve_input
 from toolpaths import load
 
 HERE = Path(__file__).resolve().parent
-PALETTE = ["#c4dfe4", "#dcaa5d", "#5686be", "#ed8f6b", "#6b9982", "#a881aa",
+PALETTE = ["#e6ddce", "#dcaa5d", "#5686be", "#ed8f6b", "#6b9982", "#a881aa",
            "#303842", "#d45f64", "#efe0ba", "#008f92", "#805948", "#adaeae"]
-SHOTS = {"hero": "Full print", "plan": "From above", "detail": "Detail"}
 
 
 def parse_args(argv):
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("inputs", nargs="+", type=Path, help="Sliced .gcode.3mf or text G-code")
-    p.add_argument("-o", "--out", type=Path, required=True, help="New or empty output directory")
-    p.add_argument("--title", default="Extrusion study")
-    p.add_argument("--label", action="append", help="Repeat once per input, in order")
-    p.add_argument("--plate", type=int, default=1, help="Plate number for sliced archives")
+    p.add_argument("inputs", nargs="+", type=Path, help="STL, OBJ, 3MF, or text G-code")
+    p.add_argument("-o", "--out", type=Path, required=True, help="New or empty image folder")
+    p.add_argument("--plate", type=int, default=1, help="One-based 3MF plate number")
     p.add_argument("--filament-diameter", type=float, default=1.75, help="For flow-derived widths")
     p.add_argument("--fallback-width", type=float, default=.42)
     p.add_argument("--fallback-height", type=float, default=.2)
     p.add_argument("--colors", help="Comma-separated RRGGBB values in slot order")
     p.add_argument("--finishes", default="pla", help="pla, matte or silk. One value or one per slot")
     p.add_argument("--detail", nargs=3, type=float, metavar=("X", "Y", "WIDTH"),
-                   help="Macro position relative to center, +Y up, and field width in mm")
+                   help="Macro center relative to the print center (+Y up) and field width in mm")
     p.add_argument("--look", choices=["studio", "sunset"], default="studio")
-    p.add_argument("--views", help="Comma-separated hero,plan,detail. Default hero plus requested detail")
-    p.add_argument("--pixels", type=int, default=1400, help="Image width in pixels")
-    p.add_argument("--samples", type=int, default=32, help="Cycles samples")
+    p.add_argument("--views", default="hero,detail", help="Comma-separated hero,plan,detail")
+    p.add_argument("--pixels", type=int, default=1500, help="Image width in pixels")
+    p.add_argument("--samples", type=int, default=56, help="Cycles samples")
     p.add_argument("--blender", default="blender", help="Blender executable")
-    p.add_argument("--blend", action="store_true", help="Keep editable Blender scenes")
-    p.add_argument("--inspect-only", action="store_true", help="Skip Blender")
+    p.add_argument("--blend", action="store_true", help="Also save editable Blender scenes")
     p.add_argument("--render-from-z", type=float, help="Only mesh layers with top Z at or above this mm")
+    add_arguments(p)
     args = p.parse_args(argv)
-    if len(args.inputs) > 3 or (args.label and len(args.label) != len(args.inputs)):
-        p.error("Use 1–3 files. Supply labels for all of them or none.")
     if args.plate < 1 or args.pixels < 64 or args.samples < 1:
         p.error("Use a positive plate number and sample count, and at least 64 pixels.")
-    if args.inspect_only and args.blend:
-        p.error("Saving .blend scenes requires rendering.")
     if args.detail and (not all(map(math.isfinite, args.detail)) or args.detail[2] <= 0):
         p.error("Use finite coordinates and a positive detail width.")
     if args.render_from_z is not None and not math.isfinite(args.render_from_z):
         p.error("Use a finite Z.")
-    default = "hero,detail" if args.detail else "hero"
-    args.views = list(dict.fromkeys((args.views or default).split(",")))
-    if set(args.views) - SHOTS.keys() or ("detail" in args.views and not args.detail):
-        p.error("Choose hero, plan or detail. Supply --detail X Y WIDTH for a detail view.")
+    args.views = list(dict.fromkeys(args.views.split(",")))
+    if set(args.views) - {"hero", "plan", "detail"}:
+        p.error("Choose hero, plan or detail.")
     args.finishes = [s.strip().lower() for s in args.finishes.split(",")]
     if set(args.finishes) - {"pla", "matte", "silk"}:
         p.error("Finishes can be pla, matte or silk.")
     if args.colors:
         args.colors = ["#" + s.strip().lstrip("#") for s in args.colors.split(",")]
-        if not all(re.fullmatch(r"#[\da-fA-F]{6}", c) for c in args.colors):
+        if not all(re.fullmatch(r"#[0-9a-fA-F]{6}", c) for c in args.colors):
             p.error("Supply six hexadecimal digits per color.")
     args.out = args.out.resolve()
     return args
 
 
-def prepare(path, label, args):
-    s, info = load(path, args.plate, args.fallback_width, args.fallback_height,
-                   args.filament_diameter)
-    if np.any(np.diff(s[:, 0]) < 0):
-        info["warnings"].append("Layer order decreases. Views are sorted by height.")
-        s = s[np.argsort(s[:, 0], kind="stable")]
-    z, offsets = np.unique(s[:, 0], return_index=True)
-    if len(z) > 10000:
-        raise ValueError("More than 10,000 heights. Use a smaller planar slice.")
-    offsets = offsets.tolist() + [len(s)]
-    # Include bead radii in the frame. Register by XY bounding center, without
-    # scaling each object to fill the camera or relying on plate coordinates.
+def prepare(path, args, scratch):
+    source, plate = resolve_input(path, args, scratch)
+    s, info = load(source, plate, args.fallback_width, args.fallback_height, args.filament_diameter)
+    print(f"{path.name} · {len(s):,} segments", json.dumps(info["settings"]), flush=True)
+    if path == source and any((args.printer, args.nozzle, args.layer_height,
+                               args.process, args.filament, args.walls)):
+        info["warnings"].append("Rendering existing paths. Slicing options apply only to models.")
+    # Center the true bead envelope. Preserve all dimensions across comparisons.
     r = s[:, 6:7] / 2
     lo = (np.minimum(s[:, 2:4], s[:, 4:6]) - r).min(0)
     hi = (np.maximum(s[:, 2:4], s[:, 4:6]) + r).max(0)
@@ -98,104 +86,106 @@ def prepare(path, label, args):
     finishes = args.finishes * n if len(args.finishes) == 1 else args.finishes[:n]
     if len(finishes) != n:
         raise ValueError(f"Provide one finish or finishes through slot {n}.")
-    slots = np.unique(s[:, 1]).astype(int)
-    for color in dict.fromkeys(colors):
-        same = [str(i+1) for i in slots if colors[i].lower() == color.lower()]
-        if len(same) > 1:
-            info["warnings"].append(f"Slots {', '.join(same)} share the color {color}.")
-    if args.render_from_z is not None and not args.inspect_only:
-        info["warnings"].append(f"Blender shows the section from Z {args.render_from_z:g} mm up.")
-    part = dict(label=label, colors=colors, z=z.tolist(), offsets=offsets,
-                warnings=info["warnings"], images=[], settings=info["settings"])
-    lengths = np.linalg.norm(s[:, 2:4] - s[:, 4:6], axis=1)
-    layers = []
-    for height, start, end in zip(z, offsets, offsets[1:]):
-        by_tool = np.bincount(s[start:end, 1].astype(int), weights=lengths[start:end])
-        layers.append(dict(top_mm=height, path_mm_by_slot={str(i+1): round(v, 3)
-                                                         for i, v in enumerate(by_tool) if v}))
-    report = dict(label=label, slicer=info["slicer"], settings=info["settings"],
-                  source_colors=info["colors"], colors=colors, finishes=finishes,
-                  center_mm=center.tolist(), size_xy_mm=(hi-lo).tolist(), segments=len(s),
-                  warnings=info["warnings"], layers=layers)
-    return s, part, report
-
-
-def render(s, part, report, shared, args, num, tmp):
+    print("Render slots", ", ".join(f"{i+1} {c} {f}" for i, (c, f)
+                                    in enumerate(zip(colors, finishes))), flush=True)
+    for warning in info["warnings"]:
+        print(warning, file=sys.stderr)
     if args.render_from_z is not None:
         s = s[s[:, 0] >= args.render_from_z]
-    if not len(s):
-        raise ValueError("No paths in the requested Z section.")
-    # Keep a shadow margin beyond the camera when meshing a macro alone.
-    if args.views == ["detail"]:
-        x, y, span = args.detail
-        low = np.minimum(s[:, 2:4], s[:, 4:6]) - s[:, 6:7] / 2
-        high = np.maximum(s[:, 2:4], s[:, 4:6]) + s[:, 6:7] / 2
-        pad = np.array([span * .8, span * .8 + shared["bounds"][2]])
-        s = s[np.all((high >= [x, y] - pad) & (low <= [x, y] + pad), axis=1)]
         if not len(s):
-            raise ValueError("Detail lies outside the print.")
-    if len(s) > 600_000:
-        raise ValueError("Large mesh. Use --views detail with --detail X Y WIDTH, "
-                         "--render-from-z, or --inspect-only.")
+            raise ValueError("No model layers at this height.")
+    return s, dict(label=path.stem, colors=colors, finishes=finishes, size=(hi-lo).tolist())
+
+
+def macro(rows, size, detail):
+    """Pick a populated close-up near the top, favoring adjacent colors and relief."""
+    span = min(30., max(size) * .48)
+    if detail is None and np.ptp(rows[:, 1]) == 0:
+        # On plain parts the junction of top skin and perimeter reveals more
+        # about the deposited layers than a crop of the flat center.
+        top_rows = rows[rows[:, 0] == rows[:, 0].max()]
+        ends = top_rows[:, 2:6].reshape(-1, 2)
+        corner = ends.min(0)
+        near = ends[np.argmin(np.linalg.norm(ends - corner, axis=1))]
+        target = near + np.clip(ends.mean(0) - near, -.30*span, .30*span)
+        detail = [float(target[0]), float(target[1]), float(span)]
+    if detail is None:
+        top = rows[:, 0].max()
+        surface = rows[rows[:, 0] >= top - min(span / 5, 3.)]
+        mid = .5 * (surface[:, 2:4] + surface[:, 4:6])
+        # Score neighborhoods of actual extrusion midpoints. Include repeated
+        # width changes without letting finely tessellated arcs dominate.
+        grid = np.floor(mid * 4 / span + .5).astype(int)
+        cells, groups = np.unique(grid, return_inverse=True, axis=0)
+        groups = groups.ravel()
+        length = np.linalg.norm(surface[:, 2:4] - surface[:, 4:6], axis=1)
+        count = np.bincount(groups, length)
+        score = np.zeros(len(cells))
+        for slot in np.unique(surface[:, 1]):
+            amount = np.bincount(groups, length * (surface[:, 1] == slot))
+            score += np.minimum(1., amount / (span * .28))
+        score += .3 * np.minimum(1., count / span)
+        score -= .25 * np.linalg.norm(cells * (span / 4) / size, axis=1)
+        ix = groups == score.argmax()
+        x, y = np.average(mid[ix], axis=0, weights=length[ix])
+        detail = [float(x), float(y), float(span)]
+    x, y, span = detail
+    # Put the lens on the feature under the reticle, even if another region is taller.
+    start = rows[:, 2:4]
+    delta = rows[:, 4:6] - start
+    t = np.clip(((np.array([x, y]) - start) * delta).sum(1) / (delta**2).sum(1), 0, 1)
+    dist = np.linalg.norm(start + t[:, None] * delta - [x, y], axis=1) - rows[:, 6] / 2
+    if dist.min() > .55 * span:
+        raise ValueError("The selected detail lies outside the model.")
+    local = rows[dist < max(span * .12, dist.min() + .05)]
+    return detail, float(local[:, 0].max())
+
+
+def render(rows, cfg, args, num, tmp):
+    if args.views == ["detail"]:
+        # Pad beyond the visible frustum so off-camera strands can cast shadows.
+        x, y, span = cfg["detail"]
+        low = np.minimum(rows[:, 2:4], rows[:, 4:6]) - rows[:, 6:7] / 2
+        high = np.maximum(rows[:, 2:4], rows[:, 4:6]) + rows[:, 6:7] / 2
+        pad = np.array([span * .85, span * .85 + cfg["bounds"][2]])
+        rows = rows[np.all((high >= [x, y] - pad) & (low <= [x, y] + pad), axis=1)]
+    if len(rows) > 600_000:
+        raise ValueError("Large mesh. Try --views detail with --detail X Y WIDTH or --render-from-z.")
     shots = {k: str(args.out / f"{num:02}-{k}.png") for k in args.views}
-    cfg = dict(shared, label=part["label"], shots=shots, colors=part["colors"], finishes=report["finishes"],
-               samples=args.samples, pixels=args.pixels, detail=args.detail, look=args.look,
+    cfg.update(shots=shots, samples=args.samples, pixels=args.pixels, look=args.look,
                blend=str(args.out / f"{num:02}.blend") if args.blend else None)
-    np.save(tmp / "rows.npy", s)
-    (tmp / "job.json").write_text(json.dumps(cfg), encoding="utf-8")
+    np.save(tmp / "rows.npy", rows)
+    (tmp / "job.json").write_text(json.dumps(cfg, allow_nan=False), encoding="utf-8")
     subprocess.run([args.blender, "--background", "--factory-startup", "--disable-autoexec",
                     "--python-exit-code", "1", "-P", str(HERE / "render.py"), "--",
                     str(tmp / "rows.npy"), str(tmp / "job.json")], check=True)
-    for view, file in shots.items():
-        data = b64encode(Path(file).read_bytes()).decode("ascii")
-        part["images"].append(dict(label=SHOTS[view], src="data:image/png;base64," + data))
-
-
-def write_inspector(path, data):
-    template = (HERE / "inspector.html").read_text(encoding="utf-8")
-    # JSON sits in a non-executable script tag. Escape every possible end tag.
-    payload = json.dumps(data, allow_nan=False, separators=(",", ":")).replace("<", "\\u003c")
-    path.write_text(template.replace("__DATA__", payload), encoding="utf-8")
+    for output in shots.values():
+        if not Path(output).is_file():
+            raise ValueError(f"Blender did not produce {output}.")
+        print(output)
 
 
 def run(args):
     if args.out.exists() and (not args.out.is_dir() or any(args.out.iterdir())):
-        raise ValueError("Choose a new or empty output directory to protect earlier proofs.")
-    labels = args.label or [f.stem.removesuffix(".gcode") for f in args.inputs]
-    jobs = [prepare(file, label, args) for file, label in zip(args.inputs, labels)]
-    if not args.inspect_only and not shutil.which(args.blender):
-        raise ValueError("Blender unavailable. Set --blender PATH or use --inspect-only.")
-    xy = np.max([report["size_xy_mm"] for _, _, report in jobs], axis=0)
-    span = float(max(xy) * 1.06)
-    if args.detail and args.detail[2] > span:
-        span = args.detail[2]
-    top = max(p["z"][-1] for _, p, _ in jobs)
-    bottom = min(float(np.min(s[:, 0] - s[:, 7])) for s, _, _ in jobs)
-    if args.render_from_z is not None:
-        starts = [s[s[:, 0] >= args.render_from_z] for s, _, _ in jobs]
-        if any(not len(s) for s in starts):
-            raise ValueError("No model layers at this Z in at least one file.")
-        bottom = min(float(np.min(s[:, 0] - s[:, 7])) for s in starts)
-    bounds = [*xy.tolist(), top - bottom]
-    shared = dict(bounds=bounds, bottom=bottom, mid=(top+bottom)/2,
-                  focus=top, scale=max(bounds))
-    args.out.mkdir(parents=True, exist_ok=True)
-    manifest = dict(title=args.title, look=args.look, detail=args.detail,
-                    render_from_z=args.render_from_z, parts=[j[2] for j in jobs])
-    (args.out / "summary.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-    data = dict(title=args.title, span=span, detail=args.detail, parts=[])
+        raise ValueError("Choose a new or empty output directory to protect earlier renders.")
+    if not shutil.which(args.blender):
+        raise ValueError("Set --blender to a local Blender executable.")
     with tempfile.TemporaryDirectory() as scratch:
-        for num, (rows, part, report) in enumerate(jobs, 1):
-            print(f"{num}. {part['label']} · {len(part['z'])} layers · {len(rows):,} segments",
-                  json.dumps(report["settings"]), flush=True)
-            for warning in part["warnings"]:
-                print(warning, file=sys.stderr)
-            if not args.inspect_only:
-                render(rows, part, report, shared, args, num, Path(scratch))
-            part["paths"] = b64encode(rows.astype("<f4").tobytes()).decode("ascii")
-            data["parts"].append(part)
-    write_inspector(args.out / "index.html", data)
-    print(args.out / "index.html")
+        tmp = Path(scratch)
+        jobs = [prepare(path, args, tmp / str(i)) for i, path in enumerate(args.inputs)]
+        xy = np.max([cfg["size"] for _, cfg in jobs], axis=0)
+        bottom = min(float((s[:, 0] - s[:, 7]).min()) for s, _ in jobs)
+        top = max(float(s[:, 0].max()) for s, _ in jobs)
+        bounds = [*xy.tolist(), top - bottom]
+        detail, focus = None, top
+        if "detail" in args.views:
+            detail, focus = macro(jobs[0][0], xy, args.detail)
+            print("Macro X/Y/width (mm)", [round(v, 2) for v in detail], flush=True)
+        args.out.mkdir(parents=True, exist_ok=True)
+        for num, (rows, cfg) in enumerate(jobs, 1):
+            cfg.update(bounds=bounds, bottom=bottom, mid=(top+bottom)/2,
+                       focus=focus, scale=max(bounds), detail=detail)
+            render(rows, cfg, args, num, tmp)
 
 
 if __name__ == "__main__":

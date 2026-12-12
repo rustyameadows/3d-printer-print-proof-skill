@@ -1,4 +1,4 @@
 interface:
   display_name: "Print Proof"
-  short_description: "Preview sliced 3D prints and inspect filament paths"
-  default_prompt: "Use $print-proof to render my sliced print in Blender and check how the fine lines and colors land on each layer."
+  short_description: "Render realistic FDM prints from 3D models or G-code"
+  default_prompt: "Use $print-proof to render this print in Blender and show me a full view and a close-up of the deposited filament in chat."

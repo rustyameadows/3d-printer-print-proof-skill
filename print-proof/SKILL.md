@@ -1,33 +1,31 @@
 ---
 name: print-proof
-description: Preview a sliced FDM 3D print from G-code or a sliced 3MF. Use for Blender macro renders of extrusion paths, inspecting layers or color coverage, and comparing fine features between slices at the same scale.
+description: Make realistic Blender renders of deposited FDM filament from a 3D model, sliced 3MF or G-code. Use for 3D print previews, macro shots of extruded linework and matched renders of different print settings.
 ---
 
 # Print Proof
 
-Use the toolpaths from the slice the user cares about. Prefer the actual exported plate when investigating a failed print. Check the printer, nozzle, layers and filament slots against the request. A project name, CAD preview or global preset can disagree with the actual moves.
+Render the physical strands of the print and show the images directly in chat. Default to a full view and one close-up. If the user wants to see a specific detail, give it priority.
 
-## Get the paths
+## Choose the input
 
-Accept text G-code or a sliced archive containing `Metadata/plate_N.gcode`. A model-only 3MF, STL or STEP needs slicing first. If the user wants a test slice and local slicer profiles are available, use the intended printer and nozzle and keep the source unchanged. Label that result as a test slice. Otherwise request a sliced plate or the missing profile. Read G-code as data. The proof workflow never sends a job to a printer.
+- Use existing G-code or the requested plate of a sliced 3MF directly. To change a nozzle, layer height or slicing process, use the original unsliced model.
+- For a configured 3MF, keep its orientation, profiles and colors unless the user requests a change. For STL, OBJ or model-only 3MF, use the intended printer, nozzle and process from the request or project context. Resolve a missing printer choice before slicing if it matters. Do not infer which printer to use from a previous job on another machine.
+- The script slices models in a temporary directory with local Bambu Studio. If the source format needs conversion, use a local CAD tool to export a millimeter mesh without changing the source. If the user prefers another slicer, use its exported paths. No printer connection is needed.
 
-## Make the proof
+## Render
 
-Run these commands with paths resolved relative to this skill directory. Use Python 3.10+ with NumPy. Blender 4.3+ with Cycles is needed for stills. Use a fresh output directory per run.
+Run from this skill directory with Python 3.10+, NumPy and Blender Cycles. Choose a new output folder. Examples use an illustrative machine and dimensions.
 
 ```sh
-python3 scripts/proof.py plate.gcode.3mf -o proof --detail 0 8 18
-python3 scripts/proof.py first.gcode second.gcode -o comparison \
-  --label "First" --label "Revised" --detail 0 8 18 --views detail --blend
+python3 scripts/proof.py job.gcode.3mf -o renders
+python3 scripts/proof.py project.3mf --plate 1 --finishes matte,silk,pla,pla -o print
+python3 scripts/proof.py tile.stl --printer P2S --nozzle 0.4 --layer-height 0.16 --walls arachne --colors E8D9C1 -o tile
+python3 scripts/proof.py first.gcode second.gcode --views detail --detail 2 5 18 -o pair
 ```
 
-- The default is a full view. Adding `--detail X Y WIDTH` also frames a close-up in mm relative to the center of each print, with +Y up. Locate the detail in the layer inspector first when needed. Check that the feature is inside the crop on every version.
-- Use `--inspect-only` for fast diagnosis or when Blender is unavailable. `--plate 2` selects a different plate. Use `--views hero,plan,detail` for all cameras. For large meshes, narrow the frame with `--views detail` or keep just the upper section with `--render-from-z MM`. The latter affects the render only.
-- Keep the same camera, lighting and finishes for design comparisons. Use `--look sunset` for warm side light or `--look studio` for the standard softbox. Use `--finishes matte,silk,pla` for per-slot appearance. Color overrides such as `--colors F5E5C6,006867,E54F27` are illustrative. Use the file colors when checking assignments.
-- For different nozzles, layer heights or wall generators, compare separately sliced jobs. A palette or camera change cannot reproduce those differences.
+- Default views are `hero,detail`. The script chooses a macro from the upper paths. Set `--detail X Y WIDTH` in mm from the print center (+Y up) to frame lettering, seams, crossings or narrow gaps. Use `--views plan` for an overhead draft if needed. For comparisons pass both inputs together so framing and scale match.
+- `--look studio` uses soft raking light. `--look sunset` gives warm, longer shadows. Prefer the slicer's colors. Use `--colors` for a requested palette or uncolored mesh, and `--finishes` for per-slot PLA, matte or silk. Use `--filament` to change the slicing preset for every slot. Keep finishes and lighting consistent when comparing geometry.
+- Use `--pixels 640 --samples 8` for drafts. For large meshes try a targeted `--views detail` or `--render-from-z MM` for an upper section. Keep enough underlying layers to fill the frame. Save an editable scene with `--blend` only if requested.
 
-## Verify and deliver
-
-Read `summary.json` for captured settings, warnings and path lengths by slot at each Z. Slots are one-based. Global settings may have object overrides. Compare the affected region at the actual height(s) in `index.html` using **Single layer**, then check **Built up** for occlusion. An active slot somewhere on a layer does not establish coverage at a particular detail. Hover for the nominal width of one path. Multiple paths can form a wider line.
-
-Inspect the rendered PNGs. Deliver the standalone HTML and relevant views, plus the editable scene if requested. Explain the design consequence, any mismatches or assumed dimensions, and which file was checked. Bead shape, finish and lighting are simulated. Printed spread, opacity, strings and machine calibration remain uncertain. The HTML contains path geometry and profile labels, so keep private jobs local unless the user asks to share them.
+Check the console for unexpected profiles, colors or estimated widths. Open the PNGs, confirm the intended details are in focus and reframe if needed. Embed the best images inline in the reply with minimal text. Mention material assumptions or a test slice briefly where relevant. The paths represent planned deposition. Surface finish, flow marks and squish are visual approximations.

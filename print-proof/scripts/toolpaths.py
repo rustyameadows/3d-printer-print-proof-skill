@@ -90,10 +90,11 @@ def _metadata(text):
     colors = re.findall(r"#[a-f0-9]{6}", field[1].lower()) if field else []
     settings = {}
     for match in re.finditer(
-        r"(?im)^[ \t]*;[ \t]*(wall_generator|layer_height|nozzle_diameter|print_settings_id|printer_settings_id|printer_model)"
+        r"(?im)^[ \t]*;[ \t]*(wall_generator|layer_height|nozzle_diameter|print_settings_id|printer_settings_id|printer_model|filament_settings_id)"
         r"[ \t]*=([^\r\n]+)", text
     ):
-        settings[match[1].lower()] = match[2].strip()[:100]
+        key = match[1].lower()
+        settings[key] = match[2].strip()[:2048 if key == "filament_settings_id" else 100]
     return {"slicer": slicer, "colors": colors, "warnings": [], "settings": settings}
 
 

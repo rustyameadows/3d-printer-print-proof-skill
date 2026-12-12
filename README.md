@@ -1,22 +1,16 @@
 # Print Proof
 
-**See the plastic your slicer plans to put down.** Print Proof is a Codex skill and a standalone Python tool for comparing FDM prints. It turns sliced paths into a local layer inspector and Blender Cycles renders.
+Render an FDM print from a 3D model or an existing slice. The Codex skill puts a full view and a macro photograph of the simulated print directly in chat.
 
-![A cream tile with a coral sun, gold rays and fine teal waves, reconstructed from extrusion paths](examples/print.png)
+![Macro render of warm ivory, teal, coral and gold filament laid in overlapping layers](examples/print.png)
 
-## How fine is too fine?
+Print Proof runs Bambu Studio locally for STL, OBJ and unsliced 3MF models. On a configured project it keeps the plate placement, profiles and filament assignments by default. Text G-code and 3MF plates that contain toolpaths go straight to Blender.
 
-These two close-ups share the same paths, camera, lighting, and 0.16 mm layer height. Only the width of the waves, clouds and rays changes. Look at how much cream shows through between the waves.
-
-| 0.64 mm | 0.36 mm |
-| --- | --- |
-| ![Thicker raised lines](examples/bold.png) | ![Finer raised lines](examples/fine.png) |
-
-The included example is a synthetic toolpath study. For a real design, compare two exports from your slicer. This will show whether a thin feature disappeared, broke into short runs, or became several neighboring passes.
+Every deposited line is a 3D mesh. The slicer's line width and layer height control the flattened cross section. Rounded shoulders, continuous turns and a directional material make the sheen follow each strand. The macro camera focuses on the local surface of the print.
 
 ## Use in Codex
 
-Clone the repo, install NumPy for Python 3.10 or later, and put Blender on your path for rendering. The inspector runs without Blender. Tested with Blender 5.0.1.
+Install Blender with Cycles, Python 3.10+ and NumPy. For model slicing, install Bambu Studio with its local printer profiles. The commands below assume macOS or Linux and a new skill location.
 
 ```sh
 git clone https://github.com/rustyameadows/3d-printer-print-proof-skill.git
@@ -28,44 +22,36 @@ mkdir -p "${CODEX_HOME:-$HOME/.codex}/skills"
 ln -s "$PWD/print-proof" "${CODEX_HOME:-$HOME/.codex}/skills/print-proof"
 ```
 
-Alternatively, copy the [print-proof](print-proof/) folder into your skills directory. Start a new session with the Python environment available, then try a request like this with your exported files.
+You can also copy the [print-proof](print-proof/) directory into your Codex skills folder. Start a new session with the Python environment available and attach a model or slice.
 
-> Use $print-proof to compare these two slices. Did the thin lettering survive? Show me the first layer of the accent color, then render the same close-up in both versions.
+> Use $print-proof to show me how this will print on a P2S with a 0.4 mm nozzle and 0.16 mm layers. Get close enough to see where the lettering meets the top surface.
 
-## Try it from the terminal
+## Render from the terminal
 
-Run from the repository root. The demo creates **visualization-only** files. Never send them to a printer.
-
-```sh
-python3 examples/demo.py bold.gcode
-python3 examples/demo.py fine.gcode --fine
-python3 print-proof/scripts/proof.py bold.gcode fine.gcode \
-  --label "Bold" --label "Fine" --title "Sun & swell" \
-  --detail 2 -2 19 --finishes matte,pla,pla,silk -o proofs/waves
-```
-
-Open `proofs/waves/index.html` locally. Drag the slider back to layer 6 and step forward. The waves appear on layers 7 and 8. Toggle **Single layer** to isolate one pass. Hover over a line to read the tool slot, width, and height. Drag to pan and double-click to zoom. Both views move together.
-
-For your own plate, export plain text G-code with comments enabled or a sliced 3MF that includes `Metadata/plate_1.gcode`. Choose a new output folder each time.
+Each command writes PNGs to a new folder. Run from the root of the repository.
 
 ```sh
-python3 print-proof/scripts/proof.py job.gcode.3mf --inspect-only -o proofs/check
-python3 print-proof/scripts/proof.py job.gcode.3mf --views detail \
-  --detail 4 6 20 --look sunset --blend -o proofs/close
+python3 print-proof/scripts/proof.py tile.stl --printer P2S --layer-height 0.16 --walls arachne -o renders/tile
+python3 print-proof/scripts/proof.py project.3mf --plate 1 -o renders/project
+python3 print-proof/scripts/proof.py plate.gcode.3mf --views detail --detail 2 5 18 -o renders/macro
 ```
 
-- **Views** include a full print, top-down plan and close-up. Use `--detail X Y WIDTH` in millimeters from the bounding center of the print, with positive Y up. The inspector shows these coordinates. For comparisons, all inputs share the same camera scale. The slider follows physical height across different layer schedules.
-- **Light and materials** include a cool studio setup and warm sunset light. Pick `pla`, `matte` or `silk` for each slot. Use `--colors F5E5C6,006867` for an illustrative palette. The original colors stay in the summary.
-- **Results** include a self-contained HTML file, numbered PNGs in input order and `summary.json` with available profile settings, warnings and path lengths per layer and slot. Add `--blend` for editable scenes. Use `--help` for plate selection, resolution and sampling.
+- Adjust composition with `--views hero,detail` (default), `--views plan`, or a single view. `--detail X Y WIDTH` uses millimeters relative to the print center, with positive Y up. Pass multiple inputs together to match camera framing.
+- Choose `--look studio` for soft side light or `--look sunset` for a warm, low sun. `--finishes matte,silk,pla` and `--colors E6DDCE,DCAB62,006867` control appearance in slot order. `--filament` selects an installed slicing preset for the model's slots.
+- Set `--blender` or `--slicer` to the application executable if needed. Use `--profiles` for a custom BBL preset directory. Bare models use the selected printer's default process unless you choose `--layer-height` or `--process`. Use a model to change slicing parameters. An existing slice always uses its original paths.
 
-## What the proof measures
+To reproduce the illustration, generate the synthetic example locally. The example paths are for visualization only. Never send them to a printer.
 
-The reader follows positive XY extrusion moves, tessellates arcs, and skips tagged machine routines, towers and supports. It uses slicer width and height comments where available, otherwise it estimates widths from filament feed and heights from Z changes. Each bead has a flattened section, a shallow crown, and rounded ends. The inspector draws the same path data from above.
+```sh
+python3 examples/demo.py sample.gcode --fine
+python3 print-proof/scripts/proof.py sample.gcode --detail 3.4 -1.7 17 \
+  --finishes matte,pla,pla,silk --look sunset --pixels 1240 -o renders/sample
+```
 
-The most useful evidence is **where the paths go**. A global preset may have object overrides. Check the area of interest on the relevant layer. The width readout measures one path. It cannot predict real flow, opacity, shrinkage, stringing or exact color.
+## Limits
 
-Designed for planar millimeter FDM with linear E. Tested on Bambu Studio exports and small synthetic fixtures with PrusaSlicer and OrcaSlicer comments. Untagged purges can appear. Binary G-code, nonplanar prints, and unsliced models are outside the supported workflow. A plate is limited to 256 MiB of G-code. For large prints, use `--inspect-only`, a detail-only view, or `--render-from-z` to keep the mesh below 600,000 segments. Detail-only scenes keep a margin around the crop.
+Tested on Linux with Bambu Studio 2.9 and Blender 5.0.1. The reader expects planar, millimeter FDM and linear E. It skips tagged purge, travel and support moves. It estimates missing widths from filament feed and infers unmarked layer heights from Z changes. Untagged machine routines can appear. Binary G-code is unsupported. Export STEP as a millimeter mesh first.
 
-Processing stays local. The tool reads motion data without executing print commands. The HTML embeds the path geometry, profile labels and any rendered images. Treat it as a copy of your design when sharing.
+Slicing happens in temporary storage. The tool never sends commands to a printer. Input G-code is limited to 256 MiB per plate. For renders above 600,000 segments, use a focused `--views detail` or an upper section with `--render-from-z`. Printed spread, gloss, color and surface texture vary with the actual filament and machine.
 
-Run the tests with `python3 -m unittest discover -s tests -v`.
+Run tests with `python3 -m unittest discover -s tests -v`.

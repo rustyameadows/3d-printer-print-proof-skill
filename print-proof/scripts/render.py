@@ -19,47 +19,94 @@ def rgb(value):
                  for c in channels) + (1.,)
 
 
-# Roughness, metallic, clear coat, surface grain in mm. Art direction only.
+# Roughness, metallic, coat, directional reflection, grain in mm.
+# Visual starting points for opaque filament, independent of printer settings.
 FINISH = {
-    "pla":   (.355, .02, .16, .008),
-    "matte": (.555, .00, .02, .014),
-    "silk":  (.265, .44, .26, .006),
-    "paper": (.830, .00, .00, .039),
+    "pla":   (.335, .00, .085, .29, .0048),
+    "matte": (.535, .00, .018, .14, .0080),
+    "silk":  (.265, .34, .19,  .55, .0033),
+    "paper": (.850, .00, .00,  .00, .039),
 }
 
 
 def material(name, color, finish):
-    rough, metal, coat, grain = FINISH[finish]
+    rough, metal, coat, aniso, grain = FINISH[finish]
     m = bpy.data.materials.new(name)
     if bpy.app.version < (5, 0, 0):
         m.use_nodes = True
     m.diffuse_color = rgb(color)
     nt = m.node_tree
     bsdf = nt.nodes.get("Principled BSDF")
-    bsdf.location = (160, 240)
+    bsdf.location = (400, 260)
+    nt.nodes.get("Material Output").location = (750, 260)
     for key, val in [("Base Color", m.diffuse_color), ("Roughness", rough),
-                     ("Metallic", metal), ("IOR", 1.49), ("Coat Weight", coat),
-                     ("Coat Roughness", .17)]:
+                     ("Metallic", metal), ("IOR", 1.47), ("Coat Weight", coat),
+                     ("Coat Roughness", .215), ("Anisotropic", aniso)]:
         bsdf.inputs[key].default_value = val
-    coord = nt.nodes.new("ShaderNodeTexCoord")
-    coord.location = (-890, 120)
-    noise = nt.nodes.new("ShaderNodeTexNoise")
-    noise.location = (-660, 120)
-    noise.inputs["Scale"].default_value = 5.1
+
+    def node(kind, x, y, label):
+        n = nt.nodes.new("ShaderNode" + kind)
+        n.location = x, y
+        n.label = label
+        return n
+
+    link = nt.links.new
+    coord = node("TexCoord", -1170, 300, "Millimeters")
+    noise = node("TexNoise", -920, 300, "Surface grain")
+    noise.inputs["Scale"].default_value = 6.2 if finish == "paper" else 22
     noise.inputs["Detail"].default_value = 2.5
-    nt.links.new(coord.outputs["Object"], noise.inputs["Vector"])
-    bump = nt.nodes.new("ShaderNodeBump")
-    bump.location = (-250, -80)
+    link(coord.outputs["Object"], noise.inputs["Vector"])
+    bump = node("Bump", -370, 240, "Fine grain")
     bump.inputs["Strength"].default_value = .46
     bump.inputs["Distance"].default_value = grain
-    nt.links.new(noise.outputs["Fac"], bump.inputs["Height"])
-    nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
-    variation = nt.nodes.new("ShaderNodeMapRange")
-    variation.location = (-260, 250)
-    variation.inputs["To Min"].default_value = rough - .09
-    variation.inputs["To Max"].default_value = rough + .09
-    nt.links.new(noise.outputs["Fac"], variation.inputs["Value"])
-    nt.links.new(variation.outputs[0], bsdf.inputs["Roughness"])
+    link(noise.outputs["Fac"], bump.inputs["Height"])
+    surface = bump.outputs["Normal"]
+    polish = noise.outputs["Fac"]
+    if finish != "paper":
+        # Follow the extrusion around corners. The texture varies quickly
+        # across a path, slowly along it, and independently on adjacent runs.
+        axis = node("Attribute", -210, -500, "Extrusion direction")
+        axis.attribute_name = "tangent_mm"
+        link(axis.outputs["Vector"], bsdf.inputs["Tangent"])
+        coords = node("Attribute", -1170, -170, "Distance / width / strand")
+        coords.attribute_name = "flow_mm"
+        scale = node("VectorMath", -935, -170, "Lengthwise texture")
+        scale.operation = "MULTIPLY"
+        scale.inputs[1].default_value = (1.45, 56., 1.)
+        link(coords.outputs["Vector"], scale.inputs[0])
+        grain_node = node("TexNoise", -680, -190, "Nozzle striations")
+        grain_node.inputs["Scale"].default_value = 1.
+        grain_node.inputs["Detail"].default_value = 1.35
+        grain_node.inputs["Roughness"].default_value = .49
+        link(scale.outputs[0], grain_node.inputs["Vector"])
+        lines = node("Bump", 40, -105, "Flow marks")
+        lines.inputs["Distance"].default_value = .0027 if finish == "matte" else .0039
+        lines.inputs["Strength"].default_value = .46
+        link(grain_node.outputs["Fac"], lines.inputs["Height"])
+        link(surface, lines.inputs["Normal"])
+        # Broader, very shallow changes in sheen along the extrusion simulate
+        # the slight drag of the nozzle. They do not move the centerline.
+        drag = node("TexNoise", -680, -620, "Pressed surface")
+        drag.inputs["Scale"].default_value = 4.0
+        drag.inputs["Detail"].default_value = 2.
+        link(coords.outputs["Vector"], drag.inputs["Vector"])
+        broad = node("Bump", 30, -660, "Flow variation")
+        broad.inputs["Distance"].default_value = .009
+        broad.inputs["Strength"].default_value = .58
+        link(drag.outputs["Fac"], broad.inputs["Height"])
+        link(lines.outputs["Normal"], broad.inputs["Normal"])
+        surface = broad.outputs["Normal"]
+        polish = grain_node.outputs["Fac"]
+        if finish == "pla":
+            bsdf.subsurface_method = "BURLEY"
+            bsdf.inputs["Subsurface Weight"].default_value = .035
+            bsdf.inputs["Subsurface Scale"].default_value = .085
+    link(surface, bsdf.inputs["Normal"])
+    variation = node("MapRange", 35, 300, "Polish")
+    variation.inputs["To Min"].default_value = rough - .12
+    variation.inputs["To Max"].default_value = rough + .12
+    link(polish, variation.inputs["Value"])
+    link(variation.outputs[0], bsdf.inputs["Roughness"])
     return m
 
 
@@ -71,9 +118,12 @@ def item(name, data):
 
 def model(rows, cfg):
     mesh = bpy.data.meshes.new("Extrusion paths")
-    v, q, t, slots = sweep(rows, compact=len(rows) > 150_000)
+    v, q, t, slots, flow, tangent = sweep(rows, compact=len(rows) > 135_000)
     mesh.vertices.add(len(v))
     mesh.vertices.foreach_set("co", v.ravel())
+    for name, coords in (("flow_mm", flow), ("tangent_mm", tangent)):
+        attr = mesh.attributes.new(name, "FLOAT_VECTOR", "POINT")
+        attr.data.foreach_set("vector", coords.ravel())
     mesh.loops.add(q.size + t.size)
     mesh.loops.foreach_set("vertex_index", np.concatenate([q.ravel(), t.ravel()]))
     mesh.polygons.add(len(slots))
@@ -127,18 +177,18 @@ def studio(cfg, bottom):
         light("Sky", (.42, -.21, 1.15), 11, (1.1, 1.3), (.72, .82, 1.))
         light("Rim", (.8, .86, .44), 8, (.7, .07), (1., .75, .5))
     else:
-        light("West softbox", (-.88, .59, .70), 37, (.69, .48), (1., .885, .735))
-        light("North strip", (.45, .86, .5), 11, (.88, .1), (.79, .885, 1.))
-        light("Bounce", (.65, -.37, 1.1), 6.4, (.9, 1.), (.85, .90, 1.))
+        light("West softbox", (-.92, .49, .53), 32, (.71, .27), (1., .90, .78))
+        light("North strip", (.45, .86, .35), 9, (.84, .08), (.79, .885, 1.))
+        light("Bounce", (.58, -.53, 1.1), 6., (.9, 1.), (.85, .90, 1.))
         light("Low strip", (-.73, -.61, .3), 1.9, (.74, .11), (1., .81, .65))
 
     scene.render.engine = "CYCLES"
     scene.cycles.samples = cfg["samples"]
+    scene.cycles.sample_clamp_indirect = 2.5
     scene.cycles.use_denoising = True
     scene.cycles.use_adaptive_sampling = True
     scene.cycles.adaptive_threshold = .022
     scene.cycles.max_bounces = 5
-    scene.cycles.sample_clamp_indirect = 4
     scene.render.resolution_percentage = 100
     scene.render.image_settings.file_format = "PNG"
     scene.render.image_settings.color_mode = "RGB"
@@ -149,14 +199,14 @@ def studio(cfg, bottom):
 
 
 def shot(name, cfg):
-    # Orthographic projection keeps the same physical magnification across prints.
+    # Use the same physical framing for each job in a comparison.
     size = cfg["scale"]
     w, d, h = cfg["bounds"]
     aspect = 1.55 if name == "detail" else 1.32
     if name == "detail":
         x, y, span = cfg["detail"]
         target = (x, y, cfg["focus"])
-        az, tilt = -4, 33
+        az, tilt = -7, 42
     else:
         target = (0, 0, cfg["mid"])
         az, tilt = (-10, 31) if name == "hero" else (0, 0)
@@ -166,12 +216,22 @@ def shot(name, cfg):
         span = 1.10 * max(width, height * aspect)
     a, b = map(math.radians, (az, tilt))
     cam = bpy.data.cameras.new(name)
-    cam.type = "ORTHO"
-    cam.ortho_scale = span
-    cam.clip_start, cam.clip_end = .001, size * 20
+    distance = size * 4
+    if name == "detail":
+        # Focus on the deposited top of the feature with a macro lens.
+        cam.lens = 123
+        distance = span * cam.lens / cam.sensor_width
+        cam.dof.use_dof = True
+        cam.dof.focus_distance = distance
+        cam.dof.aperture_fstop = max(.1, 3.5 / span)  # scene coordinates are mm
+        cam.dof.aperture_blades = 9
+    else:
+        cam.type = "ORTHO"
+        cam.ortho_scale = span
+    cam.clip_start, cam.clip_end = .001, max(size * 20, distance * 2)
     o = item(name.title(), cam)
     offset = (math.sin(a) * math.sin(b), -math.cos(a) * math.sin(b), math.cos(b))
-    o.location = Vector(target) + Vector(offset) * (size * 4)
+    o.location = Vector(target) + Vector(offset) * distance
     aim(o, target)
     scene = bpy.context.scene
     scene.camera = o

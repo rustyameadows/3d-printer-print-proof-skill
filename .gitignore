@@ -1,18 +1,15 @@
-# Local print jobs and generated reports
+# Local prints, renders and temporary geometry
 *.gcode
 *.gco
 *.3mf
 *.stl
+*.obj
 *.blend*
 *.npy
 *.npz
 *.png
 !examples/print.png
-!examples/bold.png
-!examples/fine.png
-index.html
-summary.json
-proofs/
+renders/
 .venv/
 __pycache__/
 *.py[cod]
