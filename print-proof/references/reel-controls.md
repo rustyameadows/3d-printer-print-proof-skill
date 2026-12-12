@@ -32,6 +32,8 @@ d = np.r_[0., np.cumsum(np.linalg.norm(rows[:, 4:6] - rows[:, 2:4], axis=1))]
 
 Print `plate.resolve()` and `number` for the render command. Each row is top Z, zero-based slot, X0, Y0, X1, Y1, width, height. XY is centered on the bead envelope. Z is absolute from the bed. All lengths are mm. `d[i]` is deposited path length before segment i. `i, xy = reel.tip_at(rows, d, mm)` locates the growing endpoint. At an exact boundary the endpoint belongs to the completed move. For the start of a disconnected stroke sample slightly inside the new move. Break runs at tool or layer changes and gaps between endpoints.
 
+When move `i` finishes an important action, key `mm` to `d[i + 1]` on the frame where it finishes. Check that the result is visible there. If it needs more screen time, keep `mm` at that value for additional frames while the camera settles or the tool lifts. For a cut between views of the same action, compare the endpoint and projected screen position on both sides. A new camera angle should not silently skip the part of the path that explains the change.
+
 Write a JSON array of one object per frame, in playback order, with length `round(seconds * fps)`. No prescribed shot count or frame schedule. Each object uses the following keys.
 
 | Key | Meaning |

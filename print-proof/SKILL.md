@@ -15,7 +15,7 @@ Render the physical strands of the print and show the images directly in chat. D
 
 ## Video on request
 
-When the user asks to see the print being made in motion, follow [Production reels](references/video.md). Plan how the viewer will follow changes in scale, time and shape. Review a draft in motion, revise weak transitions and return the MP4 directly in chat. Keep stills as the default for other requests.
+When the user asks to see the print being made in motion, follow [Production reels](references/video.md). Plan around the changes a viewer needs to witness. Check in a moving draft that each important action reaches a visible result and the viewer has time to take it in before attention shifts. Revise weak transitions and return the MP4 directly in chat. Keep stills as the default for other requests.
 
 ## Render stills
 
