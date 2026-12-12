@@ -1,0 +1,4 @@
+interface:
+  display_name: "Print Proof"
+  short_description: "Preview sliced 3D prints and inspect filament paths"
+  default_prompt: "Use $print-proof to render my sliced print in Blender and check how the fine lines and colors land on each layer."

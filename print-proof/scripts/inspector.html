@@ -1,0 +1,495 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Print Proof</title>
+<style>
+:root {
+  --paper: #f8f8f3; --ink: #142f30; --dim: #4b6464; --line: #c4d0cb; --brand: #145955;
+  --mono: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body {
+  margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.45 system-ui,sans-serif;
+  font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+main { width: min(1280px,92%); margin: clamp(16px,3vw,42px) auto 48px }
+main.solo { max-width: 930px }
+a { color: var(--brand); text-underline-offset: 4px; font-weight: 600; font-size: 14px }
+.flex { display: flex; align-items: center; flex-wrap: wrap; gap: 10px }
+.spread { justify-content: space-between }
+.brand { font: 700 13px var(--mono); letter-spacing: .12em; text-transform: uppercase }
+.brand span { font-weight: 400; color: var(--dim); letter-spacing: 0; text-transform: none }
+h1,h2 { font: 400 clamp(35px,4vw,60px)/1.08 Georgia,"Times New Roman",serif; letter-spacing: -.04em; margin: 0 }
+h1 { flex: 1 1 380px }
+h2 { font-size: clamp(28px,3vw,41px); margin-bottom: 8px }
+.title { margin: 18px 0; align-items: end }
+button {
+  display: inline-grid; place-items: center; background: transparent; color: var(--ink);
+  border: none; padding: 0 13px; height: 36px; border-radius: 5px; cursor: pointer;
+  font: 600 14px system-ui,sans-serif;
+}
+button:hover { background: #e5ece7 }
+button:disabled { opacity: .32; cursor: default }
+button[aria-pressed=true] { background: var(--brand); color: white }
+:focus-visible { outline: 3px solid #ad521f; outline-offset: 2px }
+.group { display: flex; gap: 1px; padding: 3px; border: 1px solid var(--line); border-radius: 8px }
+.icon { font: 400 22px/1 var(--mono); width: 36px; padding: 0 }
+#zoom { font: 13px var(--mono); min-width: 4ch; text-align: center }
+.controls {
+  border-block: 1px solid var(--line); padding: 12px 0; margin-bottom: 15px;
+  position: sticky; top: 0; background: var(--paper); z-index: 2;
+}
+.slider { flex: 1 1 210px; gap: 4px; flex-wrap: nowrap }
+input { flex: 1; min-width: 40px; height: 32px; margin: 0; cursor: pointer; accent-color: var(--brand) }
+#now { font: 15px var(--mono); min-width: 10ch; text-align: center }
+.grid { display: grid; grid-template-columns: repeat(var(--n),minmax(0,1fr)); gap: 22px }
+.solo .grid { max-width: clamp(480px,67vh,820px); margin-inline: auto }
+article { display: grid; grid-template-rows: 1fr auto auto }
+h3 { font-size: 16px; line-height: 1.3; margin: 0 0 10px }
+h3 small { font: 12px var(--mono); color: var(--dim) }
+.frame {
+  position: relative; overflow: hidden; border-radius: 6px; aspect-ratio: 1;
+  background: radial-gradient(#93afaf .7px,transparent .9px) center/16px 16px #c6d6d6;
+}
+.pale .frame { background: radial-gradient(#637981 .7px,transparent .9px) center/16px 16px #455d65 }
+.pale .empty { color: white }
+canvas { width: 100%; height: 100%; display: block; cursor: crosshair; touch-action: none }
+.fit canvas { touch-action: pan-y }
+canvas:focus-visible { outline-offset: -3px }
+canvas:active { cursor: grabbing }
+.scale,.dot,.empty { position: absolute; pointer-events: none }
+.scale {
+  bottom: 12px; left: 12px; padding: 5px 9px 7px; border-radius: 4px;
+  font: 11px var(--mono); text-align: center; background: #fffffff0;
+}
+.scale i { display: block; margin: 3px auto 0; height: 5px; border: solid; border-width: 0 1px 2px }
+.dot {
+  width: 15px; height: 15px; transform: translate(-50%,-50%); border-radius: 50%;
+  border: 1.5px solid #182930; box-shadow: 0 0 0 1px #fff, inset 0 0 0 1px #fff;
+}
+.empty { inset: 0; display: grid; place-items: center; color: var(--dim); font-size: 14px }
+.legend { padding-top: 9px; gap: 6px 12px; font: 12px/1.4 var(--mono); color: var(--dim) }
+.profile { flex-basis: 100%; font: 12px/1.5 system-ui,sans-serif }
+.swatch { display: inline-flex; gap: 5px; align-items: center }
+.swatch i { width: 14px; height: 14px; border-radius: 50%; border: 1px solid #142f3033 }
+.reading { font: 12px/1.4 var(--mono); color: var(--brand); min-height: 17px }
+p { margin: 0; font-size: 14px; color: var(--dim); max-width: 85ch }
+.guide { margin-top: 18px; padding: 14px 0; border-top: 1px solid var(--line) }
+#coords { margin: 6px 0 0; color: var(--brand); min-height: 1.6em; font: 12px/1.5 var(--mono) }
+#notes p { font-size: 13px; color: #85461a; margin: 4px 0 }
+#renders { border-top: 1px solid var(--line); margin-top: 15px; padding-top: 24px; scroll-margin-top: 115px }
+#renders .grid { margin-top: 22px }
+figure { margin: 0 }
+figure button { width: 100%; height: auto; padding: 0; display: block; cursor: zoom-in }
+figure img { width: 100%; display: block; border-radius: 6px }
+figcaption { padding-top: 8px; font-size: 14px; font-weight: 600 }
+figcaption span { font-weight: 400; color: var(--dim) }
+dialog { padding: 0; border: 0; border-radius: 6px; max-width: 96vw; max-height: 95vh }
+dialog::backdrop { background: #0c1c1ee0 }
+dialog img { display: block; max-width: 96vw; max-height: 95vh; cursor: zoom-out }
+dialog button { position: absolute; top: 10px; right: 10px; background: var(--paper) }
+@media(max-width: 880px) {
+  .title { align-items: center }
+  h3 { gap: 4px !important }
+  .grid { gap: 14px }
+  .trio .grid { grid-template-columns: 1fr; max-width: 540px; margin-inline: auto }
+  .reading { width: 100% }
+}
+@media(max-width: 650px) {
+  .brand { font-size: 11px; gap: 6px }
+  .brand span { display: none }
+  .grid { grid-template-columns: 1fr }
+  .title { margin: 10px 0 }
+  h1 { flex-basis: 100% }
+  button { font-size: 13px; padding: 0 9px }
+  .controls { padding: 6px 0 4px; gap: 3px; margin-bottom: 8px }
+  .slider { order: 3; flex-basis: 100% }
+  #now { font-size: 13px; min-width: auto }
+  h3 { margin-bottom: 7px; font-size: 15px }
+  .legend { padding-top: 6px }
+  .frame { max-height: 74vh; margin: auto; width: min(100%,74vh) }
+  .reading { width: auto }
+}
+</style>
+</head>
+<body>
+<main>
+  <header class="flex spread">
+    <div class="brand flex">
+      <svg width="32" height="28" viewBox="0 0 32 28" aria-hidden="true" fill="none" stroke="#145955" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.1">
+        <path d="M2 8 16 1.5 30 8 16 14.5Z M2 14 16 20.5 30 14 M2 20 16 26.5 30 20"/>
+      </svg>
+      Print Proof <span>/ Layer inspector</span>
+    </div>
+    <a href="#renders" id="jump">View renders ↓</a>
+  </header>
+  <div class="flex spread title">
+    <h1 id="title"></h1>
+    <div class="flex">
+      <div class="group" role="group" aria-label="Framing">
+        <button id="full" title="Center and reset zoom">Full view</button>
+        <button id="detail">Detail</button>
+      </div>
+      <button class="icon" id="out" aria-label="Zoom out">−</button>
+      <span id="zoom"></span>
+      <button class="icon" id="in" aria-label="Zoom in">+</button>
+    </div>
+  </div>
+  <div class="flex spread controls">
+    <div class="group" role="group" aria-label="Layer mode">
+      <button id="stack">Built up</button>
+      <button id="single">Single layer</button>
+    </div>
+    <div class="flex slider">
+      <button class="icon" id="prev" aria-label="Previous layer">−</button>
+      <input type="range" id="layer" min="0" step="1" aria-label="Layer height from plate">
+      <button class="icon" id="next" aria-label="Next layer">+</button>
+    </div>
+    <output id="now" for="layer"></output>
+  </div>
+  <section class="grid" id="panes" aria-label="Extrusion paths"></section>
+  <div class="guide">
+    <p>Drag to pan. Double-click to zoom. Hover or tap a line to read its width × layer height in millimeters.
+      <span id="sync">Views share one scale. Each shows the last layer completed at or below the selected Z.</span>
+    </p>
+    <div id="coords"></div>
+    <div id="notes"></div>
+  </div>
+  <section id="renders">
+    <h2>Rendered paths</h2>
+    <p>These fixed Blender views follow the sliced paths. Bead shape and surface finish are simulated. Select a view to enlarge it.</p>
+  </section>
+</main>
+<dialog aria-label="Enlarged render"><img alt=""><button>Close</button></dialog>
+<template id="pane">
+  <article>
+    <h3 class="flex spread"><span></span><small></small></h3>
+    <div class="frame">
+      <canvas tabindex="0"></canvas>
+      <div class="empty" hidden>No completed layer</div>
+      <div class="scale"><span></span><i></i></div>
+      <div class="dot" hidden></div>
+    </div>
+    <div class="flex spread legend"><div class="flex"></div><span class="reading"></span></div>
+  </article>
+</template>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const {title, span, detail, parts} = JSON.parse($("data").textContent);
+$("data").remove();
+document.title = title + " · Print Proof";
+$("title").textContent = title;
+const main = document.querySelector("main");
+main.style.setProperty("--n", parts.length);
+main.className = ["", "solo", "pair", "trio"][parts.length];
+$("detail").hidden = !detail;
+$("sync").hidden = parts.length === 1;
+
+// Advance by physical height, even when the slices have different layer schedules.
+const tops = [...new Set(parts.flatMap(part => part.z))].sort((a,b) => a-b);
+const layer = $("layer");
+layer.max = tops.length - 1;
+layer.value = layer.max;
+layer.disabled = tops.length === 1;
+const mm = n => n.toFixed(4).replace(/0{1,2}$/, "");
+const full = [0,0,span];
+let view = detail || full, single = false;
+
+function decode(base64) {
+  const binary = atob(base64);
+  const raw = new Uint8Array(binary.length);
+  for (let i = 0; i < raw.length; i++) raw[i] = binary.charCodeAt(i);
+  const data = new Float32Array(raw.buffer);
+  if (new Uint8Array(new Uint16Array([1]).buffer)[0] !== 1) {
+    const le = new DataView(raw.buffer);
+    for (let i = 0; i < data.length; i++) data[i] = le.getFloat32(4*i,true);
+  }
+  return data;
+}
+let pale = true;
+for (const part of parts) {
+  part.paths = decode(part.paths);
+  const panel = $("pane").content.firstElementChild.cloneNode(true);
+  $("panes").append(panel);
+  const find = sel => panel.querySelector(sel);
+  find("h3 span").textContent = part.label;
+  const settings = part.settings || {};
+  const profile = [settings.printer_model || settings.printer_settings_id,
+    settings.nozzle_diameter && settings.nozzle_diameter + " mm nozzle",
+    settings.wall_generator && "Global walls · " + settings.wall_generator].filter(Boolean);
+  if (profile.length) {
+    const note = document.createElement("p");
+    note.textContent = profile.join("  /  ");
+    note.className = "profile";
+    find(".legend").append(note);
+  }
+  part.reading = find(".reading");
+  part.dot = find(".dot");
+  part.panel = panel;
+  part.canvas = find("canvas");
+  part.canvas.setAttribute("aria-label", part.label + " extrusion paths. Arrow keys to pan, plus or minus to zoom, Home to reset.");
+  const tools = new Set();
+  for (let i = 1; i < part.paths.length; i += 8) tools.add(part.paths[i]);
+  for (const tool of [...tools].sort((a,b) => a-b)) {
+    const swatch = document.createElement("span");
+    swatch.className = "swatch";
+    const color = document.createElement("i");
+    color.style.backgroundColor = part.colors[tool];
+    const [r,g,b] = part.colors[tool].match(/\w\w/g).map(h => parseInt(h,16));
+    if (.2126*r + .7152*g + .0722*b < 130) pale = false;
+    swatch.title = "Slot " + (tool+1) + " · " + part.colors[tool];
+    swatch.append(color, "S" + (tool+1));
+    find(".legend div").append(swatch);
+  }
+  for (const warning of part.warnings || []) {
+    const note = document.createElement("p");
+    note.textContent = part.label + " · " + warning;
+    $("notes").append(note);
+  }
+}
+main.classList.toggle("pale", pale);
+
+function strokes(part, canvas, first, end) {
+  const p = part.paths;
+  const [cx,cy,width] = view;
+  const ctx = canvas.getContext("2d");
+  const size = canvas.width;
+  const scale = size / width;
+  ctx.setTransform(scale,0,0,-scale,size/2-cx*scale,size/2+cy*scale);
+  ctx.lineCap = ctx.lineJoin = "round";
+  // Batch adjacent equal-width strokes in deposition order. Cull outside the viewport.
+  let tool = -1, w = 0, lastX, lastY;
+  for (let i = first; i < end; i += 8) {
+    const x = p[i+2], y = p[i+3], u = p[i+4], v = p[i+5], r = (width+p[i+6])/2;
+    if (Math.max(x,u)<cx-r || Math.min(x,u)>cx+r || Math.max(y,v)<cy-r || Math.min(y,v)>cy+r) continue;
+    if (tool !== p[i+1] || w !== p[i+6]) {
+      if (tool !== -1) ctx.stroke();
+      ctx.beginPath();
+      tool = p[i+1];
+      w = p[i+6];
+      ctx.strokeStyle = part.colors[tool];
+      ctx.lineWidth = w;
+      lastX = undefined;
+    }
+    if (x !== lastX || y !== lastY) ctx.moveTo(x,y);
+    ctx.lineTo(u,v);
+    lastX = u;
+    lastY = v;
+  }
+  if (tool !== -1) ctx.stroke();
+}
+
+function draw(part) {
+  const {canvas,panel} = part;
+  const width = view[2];
+  const size = Math.min(2048,Math.round(canvas.clientWidth * Math.max(2,devicePixelRatio)));
+  canvas.style.transform = "";
+  canvas.width = canvas.height = size;
+  // Keep one underlay per part. Scrubbing nearby layers replays only the last
+  // block, without allocating a full-resolution bitmap for every single layer.
+  const stride = Math.ceil(part.z.length/8);
+  const base = stride*Math.floor(Math.max(0,part.count-1)/stride);
+  const boundary = part.offsets[base]*8;
+  let first = part.first;
+  if (!single && boundary > 80000*8) {
+    const cache = part.cache ||= document.createElement("canvas");
+    if (part.snapshot !== view || cache.width !== size || part.until > boundary) {
+      cache.width = cache.height = size;
+      part.snapshot = view;
+      part.until = 0;
+    }
+    if (part.until < boundary) {
+      strokes(part,cache,part.until,boundary);
+      part.until = boundary;
+    }
+    canvas.getContext("2d").drawImage(cache,0,0);
+    first = boundary;
+  }
+  strokes(part,canvas,first,part.end);
+  const target = width * .16;
+  const decade = 10 ** Math.floor(Math.log10(target));
+  const length = [1,2,5].filter(n => n*decade <= target).pop() * decade;
+  panel.querySelector(".scale span").textContent = Number(length.toPrecision(3)) + " mm";
+  panel.querySelector(".scale i").style.width = (length/width*canvas.clientWidth) + "px";
+  part.painted = view;
+}
+
+function unmark() {
+  $("coords").textContent = "";
+  for (const part of parts) {
+    part.dot.hidden = true;
+    part.reading.textContent = "";
+  }
+}
+// Read the last deposited strand under the pointer, including rounded ends.
+function inspect(fx,fy) {
+  const x = view[0] + (fx-.5)*view[2], y = view[1] - (fy-.5)*view[2];
+  $("coords").textContent = "X " + x.toFixed(2) + " mm  /  Y " + y.toFixed(2) + " mm from center";
+  for (const {paths:p,first,end,dot,reading} of parts) {
+    dot.hidden = false;
+    dot.style.left = fx*100 + "%";
+    dot.style.top = fy*100 + "%";
+    reading.textContent = "—";
+    for (let i = end-8; i >= first; i -= 8) {
+      const a = p[i+2], b = p[i+3], u = p[i+4], v = p[i+5], r = p[i+6]/2;
+      if (x<Math.min(a,u)-r || x>Math.max(a,u)+r || y<Math.min(b,v)-r || y>Math.max(b,v)+r) continue;
+      const dx = u-a, dy = v-b;
+      const t = Math.max(0,Math.min(1,((x-a)*dx+(y-b)*dy)/(dx*dx+dy*dy || 1)));
+      if ((x-a-t*dx)**2 + (y-b-t*dy)**2 <= r*r) {
+        reading.textContent = "S" + (p[i+1]+1) + " · " + p[i+6].toFixed(3) + " × " + mm(p[i+7]) + " mm";
+        break;
+      }
+    }
+  }
+}
+
+let frame, timer;
+function refresh(preview = false) {
+  unmark();
+  clearTimeout(timer);
+  cancelAnimationFrame(frame);
+  const index = +layer.value, z = tops[index];
+  $("now").textContent = "Z " + mm(z) + " mm";
+  layer.setAttribute("aria-valuetext", $("now").textContent);
+  $("prev").disabled = index === 0;
+  $("next").disabled = index === tops.length-1;
+  $("zoom").textContent = Number((span/view[2]).toFixed(1)) + "×";
+  $("in").disabled = view[2] <= span/128;
+  $("out").disabled = view[2] >= span;
+  const pressed = (id, value) => $(id).setAttribute("aria-pressed",String(value));
+  pressed("stack", !single);
+  pressed("single", single);
+  pressed("detail", view === detail);
+  pressed("full", view === full);
+  main.classList.toggle("fit", view === full);
+  for (const part of parts) {
+    let n = part.z.length;
+    while (n > 0 && part.z[n-1] > z) n--;
+    part.panel.querySelector("h3 small").textContent =
+      "Layer " + n + " / " + part.z.length + (n ? " · Z " + mm(part.z[n-1]) : "");
+    part.panel.querySelector(".empty").hidden = n > 0;
+    part.count = n;
+    part.first = single && n ? part.offsets[n-1]*8 : 0;
+    part.end = part.offsets[n]*8;
+    // Transform the cached image during a gesture, then redraw at full resolution.
+    if (preview && part.painted) {
+      const [x,y,w] = part.painted;
+      const dx = 100*(x-view[0])/view[2], dy = 100*(view[1]-y)/view[2];
+      part.canvas.style.transform = 'translate(' + dx + '%, ' + dy + '%) scale(' + w/view[2] + ')';
+    }
+  }
+  if (preview) timer = setTimeout(() => refresh(),120);
+  else frame = requestAnimationFrame(() => parts.forEach(draw));
+}
+function zoom(factor, fx=.5, fy=.5, preview=false) {
+  const w = Math.max(span/128, Math.min(span, view[2]*factor));
+  const dw = view[2]-w;
+  view = [view[0]+(fx-.5)*dw, view[1]-(fy-.5)*dw, w];
+  refresh(preview);
+}
+function reset(frame) { view = frame; refresh(); }
+$("full").onclick = () => reset(full);
+$("detail").onclick = () => reset(detail);
+$("stack").onclick = () => { single = false; refresh(); };
+$("single").onclick = () => { single = true; refresh(); };
+$("prev").onclick = () => { layer.stepDown(); refresh(); };
+$("next").onclick = () => { layer.stepUp(); refresh(); };
+$("in").onclick = () => zoom(1/1.6);
+$("out").onclick = () => zoom(1.6);
+layer.oninput = () => refresh();
+window.addEventListener("resize", () => refresh());
+
+for (const {canvas} of parts) {
+  const area = canvas.parentElement;
+  let drag, hover;
+  function point(e) {
+    const r = area.getBoundingClientRect();
+    return [(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height];
+  }
+  canvas.onpointerdown = e => {
+    if (e.button !== 0 || !e.isPrimary) return;
+    drag = {start: point(e), origin: view, moved: false};
+    canvas.setPointerCapture(e.pointerId);
+  };
+  canvas.onpointermove = e => {
+    if (!e.isPrimary) return;
+    cancelAnimationFrame(hover);
+    const [x,y] = point(e);
+    if (!drag) { hover = requestAnimationFrame(() => inspect(x,y)); return; }
+    const [cx,cy,w] = drag.origin;
+    const dx = x-drag.start[0], dy = y-drag.start[1];
+    if (Math.hypot(dx,dy) > .006) drag.moved = true;
+    if (drag.moved) { view = [cx-dx*w,cy+dy*w,w]; refresh(true); }
+  };
+  canvas.onpointerup = e => {
+    if (!e.isPrimary || !drag) return;
+    if (drag.moved) refresh();
+    else inspect(...point(e));
+    drag = null;
+  };
+  canvas.onpointercancel = () => { drag = null; refresh(); };
+  canvas.onpointerleave = e => { cancelAnimationFrame(hover); if (e.pointerType === "mouse") unmark(); };
+  canvas.ondblclick = e => zoom(.5,...point(e));
+  canvas.addEventListener("wheel", e => {
+    if (!(e.ctrlKey || e.metaKey)) return;
+    e.preventDefault();
+    zoom(Math.exp(e.deltaY*.01), ...point(e), true);
+  }, {passive:false});
+  canvas.onkeydown = e => {
+    const d = view[2]*.12;
+    const offsets = {ArrowLeft:[-d,0], ArrowRight:[d,0], ArrowUp:[0,d], ArrowDown:[0,-d]};
+    if (Object.hasOwn(offsets,e.key)) {
+      const [x,y] = offsets[e.key];
+      view = [view[0]+x,view[1]+y,view[2]];
+      refresh();
+    } else if (e.key === "+" || e.key === "=") zoom(1/1.6);
+    else if (e.key === "-") zoom(1.6);
+    else if (e.key === "Home") reset(full);
+    else return;
+    e.preventDefault();
+  };
+}
+
+const dialog = document.querySelector("dialog");
+dialog.onclick = () => dialog.close();
+const shots = new Map();
+for (const part of parts) {
+  for (const image of part.images || []) {
+    if (!image.src.startsWith("data:image/png;base64,")) continue;
+    if (!shots.has(image.label)) {
+      const row = document.createElement("div");
+      row.className = "grid";
+      $("renders").append(row);
+      shots.set(image.label,row);
+    }
+    const figure = document.createElement("figure"), button = document.createElement("button");
+    const still = new Image();
+    still.alt = part.label + " · " + image.label;
+    still.loading = "lazy";
+    still.src = image.src;
+    button.setAttribute("aria-label", "Enlarge " + still.alt);
+    button.append(still);
+    button.onclick = () => {
+      const large = dialog.querySelector("img");
+      large.src = still.src;
+      large.alt = still.alt;
+      dialog.showModal();
+    };
+    const caption = document.createElement("figcaption"), name = document.createElement("span");
+    name.textContent = " · " + image.label;
+    caption.append(part.label,name);
+    figure.append(button,caption);
+    shots.get(image.label).append(figure);
+  }
+}
+$("renders").hidden = $("jump").hidden = !shots.size;
+refresh();
+</script>
+</body>
+</html>

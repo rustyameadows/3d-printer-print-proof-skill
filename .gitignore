@@ -1,0 +1,19 @@
+# Local print jobs and generated reports
+*.gcode
+*.gco
+*.3mf
+*.stl
+*.blend*
+*.npy
+*.npz
+*.png
+!examples/print.png
+!examples/bold.png
+!examples/fine.png
+index.html
+summary.json
+proofs/
+.venv/
+__pycache__/
+*.py[cod]
+.DS_Store
